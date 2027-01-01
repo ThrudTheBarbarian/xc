@@ -2,3 +2,7 @@ exp bad 0 hash e362ea0789521371
 ln bad 0 hash d9661b416265796d
 tanh bad 0 hash 49ab929248a4345e
 pow bad 0 hash faaba12aec05981d
+sin bad 0 hash f6e9296816e1bd6a
+cos bad 0 hash bcffd3996cef1b5c
+atan bad 0 hash 3004617d1c12baff
+atan2 bad 0 hash 750a47d95bd89d86

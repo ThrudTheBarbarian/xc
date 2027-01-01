@@ -426,10 +426,11 @@ call has no goal of its own.
   the bits, so a device that flushes subnormals in its arithmetic still gives
   the same bits. `pow(x, 0.5)` is not computed as `sqrt(x)`, so the two can
   differ in the last bit.
-- **GPUs**: in a `par` block with `:goal(accuracy)` `exp`, `ln`, `pow` and
-  `tanh` are printed as helpers in the GPU's own language instead of the
-  device's transcendental instruction, so `float` gives the CPU's bits on
-  Metal, CUDA, Vulkan and WebGPU. `double` does on CUDA; Metal, WebGPU and a
+- **GPUs**: in a `par` block with `:goal(accuracy)` `exp`, `ln`, `pow`,
+  `tanh`, `sin`, `cos`, `atan` and `atan2` are printed as helpers in the
+  GPU's own language instead of the device's transcendental instruction, so
+  `float` gives the CPU's bits on Metal, CUDA, Vulkan and WebGPU. `double`
+  does on CUDA; Metal, WebGPU and a
   Vulkan device without `double` run the block on the CPU, which runs the
   same routine. Where a GPU cannot print a routine at all, the block falls
   back to the CPU for the same reason. Under `:goal(speed)` the GPU keeps its

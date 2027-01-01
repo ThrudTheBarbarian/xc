@@ -66,7 +66,9 @@ static NSSet<NSString*>* allowedExternals(void)
             @"sqrt", @"sqrtf", @"sin", @"sinf", @"cos", @"cosf", @"exp", @"expf",
             @"log", @"logf", @"pow", @"powf", @"floor", @"floorf", @"fma", @"fmaf",
             @"fabs", @"fabsf", @"abs", @"tanh", @"tanhf",
+            @"atan", @"atanf", @"atan2", @"atan2f",
             @"_xm_sqrt", @"_xm_sqrtf", @"_xm_sin", @"_xm_sinf", @"_xm_cos", @"_xm_cosf",
+            @"_xm_atan", @"_xm_atanf", @"_xm_atan2", @"_xm_atan2f",
             @"_xm_exp", @"_xm_expf", @"_xm_ln", @"_xm_lnf", @"_xm_pow", @"_xm_powf",
             @"_xm_tanh", @"_xm_tanhf"
         ]];
@@ -84,21 +86,24 @@ BOOL XTIRParIsMathCallee(NSString* callee)
         c = [NSSet setWithArray:@[
             @"sqrt", @"sqrtf", @"sin", @"sinf", @"cos", @"cosf", @"exp", @"expf",
             @"log", @"logf", @"pow", @"powf", @"floor", @"floorf", @"fma", @"fmaf",
-            @"fabs", @"fabsf", @"abs", @"tanh", @"tanhf"
+            @"fabs", @"fabsf", @"abs", @"tanh", @"tanhf",
+            @"atan", @"atanf", @"atan2", @"atan2f"
         ]];
     });
     return [c containsObject:callee];
     }
 
 // The deterministic routine a maths call is printed as under
-// :goal(accuracy) (#2107): Math.exp, ln, pow and tanh (and the C names
-// exp/expf, log/logf, pow/powf, tanh/tanhf) for a float result as
-// xcFdetExp, xcFdetLn, xcFdetPow and xcFdetTanh, and for a double as
-// xcFdetExp64 etc. (a GPU without double cannot print it, and the block
+// :goal(accuracy) (#2107, #2145): Math.exp, ln, pow, tanh, sin, cos, atan and
+// atan2 (and the C names exp/expf, log/logf, pow/powf, tanh/tanhf, sin/sinf,
+// cos/cosf, atan/atanf, atan2/atan2f) for a float result as xcFdetExp,
+// xcFdetLn, xcFdetPow, xcFdetTanh, xcFdetSin, xcFdetCos, xcFdetAtan,
+// xcFdetAtan2, and for a double as xcFdetExp64 etc. (atan2's double routine
+// is xcFdetAtan264; a GPU without double cannot print it, and the block
 // stays on the CPU, which runs the same routine). nil for any other call,
-// and for a pow overload whose arguments are not two of the same float type:
-// its wrapper body calls the routine with a converted argument. As the
-// port's parDetMathName.
+// and for a pow or atan2 overload whose arguments are not two of the same
+// float type: its wrapper body calls the routine with a converted argument.
+// As the port's parDetMathName.
 NSString* XTIRParDetMathName(NSString* callee, XTIRType* rt)
     {
     if (!rt || !XTIRParIsMathCallee(callee))
@@ -136,6 +141,18 @@ NSString* XTIRParDetMathName(NSString* callee, XTIRType* rt)
             return nil;
         return d ? @"xcFdetPow64" : @"xcFdetPow";
         }
+    if ([m isEqualToString:@"sin"])
+        return oneOK ? (d ? @"xcFdetSin64" : @"xcFdetSin") : nil;
+    if ([m isEqualToString:@"cos"])
+        return oneOK ? (d ? @"xcFdetCos64" : @"xcFdetCos") : nil;
+    if ([m isEqualToString:@"atan"])
+        return oneOK ? (d ? @"xcFdetAtan64" : @"xcFdetAtan") : nil;
+    if ([m isEqualToString:@"atan2"])
+        {
+        if (tail.length > 0 && ![tail isEqualToString:(d ? @"double_double" : @"f_f")])
+            return nil;
+        return d ? @"xcFdetAtan264" : @"xcFdetAtan2";
+        }
     return nil;
     }
 
@@ -154,7 +171,7 @@ static BOOL isMathIntrinsic(NSString* irName)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         ok = [NSSet setWithArray:@[ @"sqrt", @"sin", @"cos", @"exp", @"ln", @"pow", @"min", @"max",
-                                    @"abs", @"floor", @"fma" ]];
+                                    @"abs", @"floor", @"fma", @"atan", @"atan2" ]];
     });
     return [ok containsObject:m];
     }
@@ -1027,9 +1044,10 @@ static NSString* _Nullable XTParMxTensorIn(XTIRModule* module, XTIRFunction* f, 
     }
 
 // The first maths function f calls whose GPU versions differ from the CPU's
-// library (sin, cos, tan, atan, any overload), shown as the source names it,
-// or nil. exp, ln and pow are no longer here: under :goal(accuracy) a GPU runs
-// the deterministic routines (#2107), and the printers say when they cannot.
+// library (now only tan, any overload), shown as the source names it, or nil.
+// exp, ln, pow, sin, cos, atan and atan2 are no longer here: under
+// :goal(accuracy) a GPU runs the deterministic routines (#2107, #2145), and
+// the printers say when they cannot.
 // Mirrored in the port (parTranscendentalIn).
 static NSString* _Nullable XTParTranscendentalIn(XTIRModule* module, XTIRFunction* f)
     {
@@ -1045,7 +1063,7 @@ static NSString* _Nullable XTParTranscendentalIn(XTIRModule* module, XTIRFunctio
             NSRange r = [m rangeOfString:@"__"];
             if (r.location != NSNotFound)
                 m = [m substringToIndex:r.location];
-            if ([@[ @"sin", @"cos", @"tan", @"atan" ] containsObject:m])
+            if ([@[ @"tan" ] containsObject:m])
                 return [@"Math." stringByAppendingString:m];
             }
     return nil;

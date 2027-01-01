@@ -1,10 +1,11 @@
 #!/bin/bash
-# math-accuracy-gpu.sh — Math.exp, Math.ln, Math.pow and Math.tanh in
-# :goal(accuracy) par blocks give the CPU's bits on every GPU (#2107):
-# tests/fixtures/par_gpu_math_accuracy.xc run with XC_PAR=gpu must print its
-# expected output, and every one of its four blocks must report its items on
-# the GPU (Metal on macOS arm64; Vulkan and CUDA on Linux; WebGPU in headless
-# Chrome on wasm32). A host without a GPU interface skips that leg.
+# math-accuracy-gpu.sh — Math.exp, Math.ln, Math.pow, Math.tanh, Math.sin,
+# Math.cos, Math.atan and Math.atan2 in :goal(accuracy) par blocks give the
+# CPU's bits on every GPU (#2107, #2145): tests/fixtures/par_gpu_math_accuracy.xc
+# run with XC_PAR=gpu must print its expected output, and every one of its
+# eight blocks must report its items on the GPU (Metal on macOS arm64; Vulkan
+# and CUDA on Linux; WebGPU in headless Chrome on wasm32). A host without a
+# GPU interface skips that leg.
 #
 #   bash tests/par/math-accuracy-gpu.sh                       # this host
 #   REMOTE=<ssh host> ARCH=x86_64 GPU=cuda bash tests/par/math-accuracy-gpu.sh
@@ -22,7 +23,7 @@ EXP=tests/fixtures/par_gpu_math_accuracy.expected.out
 W=$(mktemp -d "${TMPDIR:-/tmp}/mathgpu.XXXXXX")
 trap 'rm -rf "${W:?}"' EXIT
 fail=0
-BLOCKS="pexp_k pln_k ptanh_k ppow_k"
+BLOCKS="pexp_k pln_k ptanh_k ppow_k psin_k pcos_k patan_k patan2_k"
 
 check() {   # check <leg> <out> <all>: the four blocks on the GPU and the output
     local leg=$1 out=$2 all=$3 b

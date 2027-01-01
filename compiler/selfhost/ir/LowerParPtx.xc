@@ -1690,7 +1690,7 @@
         {
         Map* sDef = _mDef; Map* sSpace = _mSpace; Map* sBufOf = _mBufOf; Map* sOrd = _mOrd;
         Map* sBlk = _mBlk; Map* sBufs = _mBufs; Map* sReds = _mReds; IRLayout* sObj = _mObj;
-        bool sFailed = _mFailed; bool sHelper = _mHelper; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
+        bool sFailed = _mFailed; bool sHelper = _mHelper; bool sAllow = _mAllowF64Locals; Map* sParams = _mParams; Map* sSinit = _mSinit; Map* sDz = _mDz; bool sUsesDz = _mUsesDz; String* sDzFile = _mDzFile; String* sWhy = _mWhy;
         Map* sLocalOf = _mLocalOf; Map* sLocalIndex = _mLocalIndex; Array* sLocalDecls = _mLocalDecls; Array* sLocalBytes = _mLocalBytes; Array* sLocalElem = _mLocalElem;
         Map* sTableOf = _mTableOf;
         u32 sEdge = _pEdge;
@@ -1698,7 +1698,7 @@
         _mHelperWhy = _mWhy;
         _mDef = sDef; _mSpace = sSpace; _mBufOf = sBufOf; _mOrd = sOrd;
         _mBlk = sBlk; _mBufs = sBufs; _mReds = sReds; _mObj = sObj;
-        _mFailed = sFailed; _mHelper = sHelper; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
+        _mFailed = sFailed; _mHelper = sHelper; _mAllowF64Locals = sAllow; _mParams = sParams; _mSinit = sSinit; _mDz = sDz; _mUsesDz = sUsesDz; _mDzFile = sDzFile; _mWhy = sWhy;
         _mLocalOf = sLocalOf; _mLocalIndex = sLocalIndex; _mLocalDecls = sLocalDecls; _mLocalBytes = sLocalBytes; _mLocalElem = sLocalElem;
         _mTableOf = sTableOf;
         _pEdge = sEdge;
@@ -1709,6 +1709,7 @@
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
         _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = true;
+        _mAllowF64Locals = true;
         _mParams = new Map();
         _mObj = (IRLayout*)0;
         _pEdge = (u32)0;
@@ -1740,6 +1741,13 @@
         out.append(name); out.appendCString("("); out.append(params); out.appendCString(")\n{\n");
         out.appendCString("\t.reg .b32 %k;\n\t.reg .b64 %x;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n");
         out.append(loads);
+        // A helper's own local arrays: declared in its own frame, as the
+        // kernel's are at the top of par_kernel.
+        for (u32 q = (u32)0; q < _mLocalBytes.count(); q = q + (u32)1)
+            {
+            out.appendCString("\t.local .align 8 .b8 loc_"); out.append(String.withU32(q)); out.appendCString("[");
+            out.append(String.withU32(((Number*)_mLocalBytes.get(q)).asU32())); out.appendCString("];\n");
+            }
         out.append(decls);
         out.append(body);
         out.appendCString("}\n");
@@ -1782,6 +1790,7 @@
         _mDef = new Map(); _mSpace = new Map(); _mBufOf = new Map(); _mOrd = new Map();
         _mBlk = new Map(); _mBufs = new Map(); _mReds = new Map(); _mFailed = false; _mSinit = new Map(); _mDz = new Map(); _mDzSites = new Array(); _mDzIdx = new Map(); _mUsesDz = false; _mDzFile = (String*)0; _mWhy = (String*)0; _mLocalOf = new Map(); _mLocalIndex = new Map(); _mLocalDecls = new Array(); _mLocalBytes = new Array(); _mLocalElem = new Array();
         _mHelper = false;
+        _mAllowF64Locals = true;
         _mParams = (Map*)0;
         _mGlobals = new Array();
         _mGlobalOf = new Map();
