@@ -662,10 +662,10 @@ class ParLayout : Object
         ParChunk* b = proto.copyChunk();
         u8* ab = a.objBytes();
         u8* bb = b.objBytes();
-        i64 n = count;
-        while (n > (i64)1)
+        i64 left = count;
+        while (left > (i64)1)
             {
-            i64 m = (n + (i64)255) / (i64)256;
+            i64 m = (left + (i64)255) / (i64)256;
             for (i64 g = (i64)0; g < m; g = g + (i64)1)
                 {
                 i64 base = g * (i64)256;
@@ -674,7 +674,7 @@ class ParLayout : Object
                         {
                         i64 x = base + i;
                         i64 y = base + i + sw;
-                        if (y >= n)
+                        if (y >= left)
                             continue;
                         for (u32 r = (u32)0; r < nred; r = r + (u32)1)
                             {
@@ -689,7 +689,7 @@ class ParLayout : Object
                     for (u32 r = (u32)0; r < nred; r = r + (u32)1)
                         memcpy((pointer)(parts[r] + g * redStride[r]), (pointer)(parts[r] + base * redStride[r]), (u64)redSize[r]);
                 }
-            n = m;
+            left = m;
             }
         for (u32 r = (u32)0; r < nred; r = r + (u32)1)
             memcpy((pointer)(ab + redOff[r]), (pointer)(parts[r]), (u64)redSize[r]);
