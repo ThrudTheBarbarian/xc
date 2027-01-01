@@ -751,8 +751,10 @@ class Socket
     // becomes a Socket, or one received with writeWithFds and refused).
     static void closeFd(i32 fd)
         {
+#if _SOCKET_UNIX
         if (fd >= (i32)0)
             _socket_closeFd((i64)fd);
+#endif
         }
 
     // A socket listening at `path`, its file made 0600. accept() takes the

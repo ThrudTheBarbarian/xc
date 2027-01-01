@@ -49,3 +49,12 @@ for opt in -O0 -O2; do
     echo "$out" | grep -q 'make   73' || { echo "sret: FAIL at $opt — struct result from the library"; echo "$out"|head -3; exit 1; }
 done
 echo "sret: PASS (make 73 at -O0 and -O2)"
+
+# #2219: Socket.closeFd calls _socket_closeFd, which is defined only under
+# _SOCKET_UNIX. Socket.xc must still compile for wasm32: these three fixtures
+# import it.
+for f in event_queue event_queue_targets foundation_socket; do
+    "$XCC" -q -A wasm32 -O2 -H "$ROOT" -o "$W/$f" "$ROOT/tests/fixtures/$f.xc" > "$W/$f.log" 2>&1 \
+        || { echo "socket compile: FAIL ($f)"; sed 's/^/    /' "$W/$f.log" | head -5; exit 1; }
+done
+echo "socket compile: PASS (event_queue, event_queue_targets, foundation_socket)"
