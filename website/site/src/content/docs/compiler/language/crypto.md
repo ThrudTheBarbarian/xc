@@ -404,3 +404,35 @@ if (k == 0)
 
 A load that finds nothing returns 0 with no error; `lastError()` says why a
 load or save failed.
+
+## Crypto framework
+
+The Crypto framework (`#use <Crypto>`) also provides the primitives built on
+these rules. Constructors return null and verification returns false for
+malformed, truncated or null input rather than raising.
+
+- **SHA-3 and SHAKE:** `Sha3.sha3_256`, `Sha3.sha3_512`, `Sha3.shake128` and
+  `Sha3.shake256` write their output into a caller's buffer; `Sha3.of`,
+  `Sha3.of512` and `Sha3.hex` return the hash of a message as `Data` or a
+  hex string.
+- **ML-KEM-768** (FIPS 203): `MlKem768PrivateKey.generate()` or
+  `withSecret(seed)`; `MlKem768.encapsulate(publicKey)` returns an
+  `MlKem768Encapsulation` holding the 1088-byte ciphertext and the secret;
+  `privateKey.decapsulate(ciphertext)` returns the 32-byte shared secret (a
+  sensitive `Data`), or null for a malformed key or ciphertext.
+  `XWing` is the hybrid ML-KEM-768 and X25519 construction with the same
+  key and encapsulation classes (`XWingPrivateKey`, `XWingPublicKey`,
+  `XWing.encapsulate`).
+- **ECVRF-Ed25519** (RFC 9381): `EcVrfPrivateKey.generate()` or
+  `withSecret(seed)`; `proveEll2(alpha)` (preferred when `alpha` is secret,
+  since suite 0x03's try-and-increment running time depends on the public
+  key and `alpha`) or `proveTai(alpha)` returns an `EcVrfResult` with the
+  80-byte proof and 64-byte `beta`; `EcVrfPublicKey.withBytes(pk)` validates
+  a key and its `verifyEll2(alpha, proof)` or `verifyTai(alpha, proof)`
+  returns `beta`, or null when the proof is invalid.
+- **Multi-signature:** `Multisig.verifyData(message, keys, signatures, k)`
+  checks that at least `k` of the `n` distinct Ed25519 public keys (32
+  bytes each) in `keys` signed `message`. `signatures` holds `n` 64-byte
+  slots in the same order as `keys`, an all-zero slot meaning that key did
+  not sign; duplicate keys or signatures, malformed keys or signatures, and
+  `k` outside 1 to `n` make the result false.
