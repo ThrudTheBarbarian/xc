@@ -561,6 +561,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
     p.module = module;
     p.fn = run;
     p.fast = fast;
+    p.allowF64Locals = YES;
     p.helperText = [NSMutableArray array];
     p.helperNames = [NSMutableSet set];
     p.helperBodies = [NSMutableDictionary dictionary];
@@ -1468,6 +1469,7 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                 h.fn = target;
                 h.helperMode = YES;
                 h.fast = self.fast;
+                h.allowF64Locals = self.allowF64Locals;
                 h.helperText = self.helperText;
                 h.helperNames = self.helperNames;
                 h.helperBodies = self.helperBodies;
@@ -1661,6 +1663,10 @@ static NSString* ptxNarrowFix(XTIRType* t, NSString* r)
                       [params componentsJoinedByString:@", "]];
     [out appendString:@"\t.reg .b32 %k;\n\t.reg .b64 %x;\n\t.reg .f32 %fk;\n\t.reg .f64 %dk;\n"];
     [out appendString:loads];
+    // A helper's own local arrays (a work item's array, #2161 era): declared
+    // in its own frame, as the kernel's are at the top of par_kernel.
+    for (NSNumber* k in [self.localBytes.allKeys sortedArrayUsingSelector:@selector(compare:)])
+        [out appendFormat:@"\t.local .align 8 .b8 loc_%@[%@];\n", k, self.localBytes[k]];
     [out appendString:decls];
     [out appendString:body];
     [out appendString:@"}\n"];

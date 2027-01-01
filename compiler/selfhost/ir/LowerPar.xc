@@ -910,10 +910,11 @@ class ParMMScan
         }
 
     // The first maths function f calls whose GPU versions differ from the
-    // CPU's library (sin, cos, tan, atan), as the source names it, or 0. exp,
-    // ln and pow are no longer here: under :goal(accuracy) a GPU runs the
-    // deterministic routines (#2107), and the printers say when they cannot.
-    // As the reference's XTParTranscendentalIn.
+    // CPU's library (now only tan), as the source names it, or 0. exp, ln,
+    // pow, sin, cos, atan and atan2 are no longer here: under
+    // :goal(accuracy) a GPU runs the deterministic routines (#2107, #2145),
+    // and the printers say when they cannot. As the reference's
+    // XTParTranscendentalIn.
     final String* parTranscendentalIn(IRFunc* f)
         {
         for (u32 b = 0; b < f.blocks().count(); b++)
@@ -936,8 +937,7 @@ class ParMMScan
                         break;
                         }
                 m = m.substringBytes((u32)0, cut);
-                if (m.equals(String.withCString("sin")) || m.equals(String.withCString("cos")) || m.equals(String.withCString("tan"))
-                    || m.equals(String.withCString("atan")))
+                if (m.equals(String.withCString("tan")))
                     {
                     String* shown = String.withCString("Math.");
                     shown.append(m);
@@ -7898,7 +7898,7 @@ class ParMMScan
             m.appendByte(n.byteAt(i));
             }
         m.appendCString(" ");
-        return String.withCString(" sqrt sin cos exp ln pow min max abs floor fma ").contains(m);
+        return String.withCString(" sqrt sin cos exp ln pow min max abs floor fma atan atan2 ").contains(m);
         }
 
     final String* parReason(IRFunc* f)

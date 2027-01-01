@@ -882,6 +882,7 @@ class ClassInfo
     // The printer's state is per function, so printing a helper from inside
     // its caller saves and restores it (the reference uses a new printer).
     bool _mHelper;
+    bool _mAllowF64Locals;  // PTX prints a helper's local double arrays
     bool _mFast;            // the block's goal is speed: fast maths, approximate sin, cos, exp, ln and pow
     bool _mSubn;            // the block's kernels keep subnormal floats (ParSoftFloat.xc's arithmetic)
     u32 _mVecW;             // per-thread lane width while emitting a vectorised body (0/1 scalar, 2 uint2); widens mslScalar
@@ -21796,6 +21797,7 @@ class ClassInfo
             || c.equals(ptxS("cos")) || c.equals(ptxS("cosf")) || c.equals(ptxS("exp")) || c.equals(ptxS("expf"))
             || c.equals(ptxS("log")) || c.equals(ptxS("logf")) || c.equals(ptxS("pow")) || c.equals(ptxS("powf"))
             || c.equals(ptxS("tanh")) || c.equals(ptxS("tanhf"))
+            || c.equals(ptxS("atan")) || c.equals(ptxS("atanf")) || c.equals(ptxS("atan2")) || c.equals(ptxS("atan2f"))
             || c.equals(ptxS("floor")) || c.equals(ptxS("floorf")) || c.equals(ptxS("fma")) || c.equals(ptxS("fmaf"))
             || c.equals(ptxS("fabs")) || c.equals(ptxS("fabsf")) || c.equals(ptxS("abs"));
         }
@@ -21823,14 +21825,16 @@ class ClassInfo
         }
 
     // The deterministic routine a maths call is printed as under
-    // :goal(accuracy) (#2107): Math.exp, ln, pow and tanh (and the C names
-    // exp/expf, log/logf, pow/powf, tanh/tanhf) for a float result as
-    // xcFdetExp, xcFdetLn, xcFdetPow and xcFdetTanh, and for a double as
-    // xcFdetExp64 etc. (a GPU without double cannot print it, and the block
-    // stays on the CPU, which runs the same routine). 0 for any other call,
-    // and for a pow overload whose arguments are not two of the same float
-    // type: its wrapper body calls the routine with a converted argument. As
-    // the reference's XTIRParDetMathName.
+    // :goal(accuracy) (#2107, #2145): Math.exp, ln, pow, tanh, sin, cos, atan
+    // and atan2 (and the C names exp/expf, log/logf, pow/powf, tanh/tanhf,
+    // sin/sinf, cos/cosf, atan/atanf, atan2/atan2f) for a float result as
+    // xcFdetExp, xcFdetLn, xcFdetPow, xcFdetTanh, xcFdetSin, xcFdetCos,
+    // xcFdetAtan, xcFdetAtan2, and for a double as xcFdetExp64 etc. (atan2's
+    // double routine is xcFdetAtan264; a GPU without double cannot print it,
+    // and the block stays on the CPU, which runs the same routine). 0 for
+    // any other call, and for a pow or atan2 overload whose arguments are
+    // not two of the same float type: its wrapper body calls the routine
+    // with a converted argument. As the reference's XTIRParDetMathName.
     String* parDetMathName(String* callee, String* rt)
         {
         if (rt == (String*)0 || !self.parIsMathCallee(callee))
@@ -21865,6 +21869,18 @@ class ClassInfo
             if (tail.byteLength() > (u32)0 && !tail.equals(d ? ptxS("double_double") : ptxS("f_f")))
                 return (String*)0;
             return d ? ptxS("xcFdetPow64") : ptxS("xcFdetPow");
+            }
+        if (base.equals(ptxS("sin")))
+            return oneOK ? (d ? ptxS("xcFdetSin64") : ptxS("xcFdetSin")) : (String*)0;
+        if (base.equals(ptxS("cos")))
+            return oneOK ? (d ? ptxS("xcFdetCos64") : ptxS("xcFdetCos")) : (String*)0;
+        if (base.equals(ptxS("atan")))
+            return oneOK ? (d ? ptxS("xcFdetAtan64") : ptxS("xcFdetAtan")) : (String*)0;
+        if (base.equals(ptxS("atan2")))
+            {
+            if (tail.byteLength() > (u32)0 && !tail.equals(d ? ptxS("double_double") : ptxS("f_f")))
+                return (String*)0;
+            return d ? ptxS("xcFdetAtan264") : ptxS("xcFdetAtan2");
             }
         return (String*)0;
         }

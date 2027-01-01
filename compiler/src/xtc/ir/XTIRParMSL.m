@@ -764,6 +764,8 @@ static BOOL isTranscendental(NSString* callee)
                                 pl = p;
                         XTIRType* et = i.result.type.kind == XTIRTypeKindPtr ? i.result.type.pointeeType : nil;
                         NSString* en = et ? scalarName(et) : nil;
+                        if (!en && et && et.kind == XTIRTypeKindF64 && self.allowF64Locals)
+                            en = @"double";
                         NSUInteger ew = et ? et.byteWidth : 0;
                         NSUInteger total = pl.type.kind == XTIRTypeKindAgg ? pl.type.layout.size : 0;
                         if (!pl || !en || !ew || !total || total % ew)

@@ -1,12 +1,14 @@
 //xtc-na: xt6502 — no par runtime on this target (no ParDevice)
-// par_gpu_math_accuracy.xc — Math.exp, Math.ln, Math.pow and Math.tanh in
-// `par` blocks whose goal is accuracy (#2107). Every result must be the CPU's,
-// bit for bit, on every GPU: Metal, CUDA, Vulkan and WebGPU print the same
-// deterministic routines as helpers, and the CPU runs the same ones. The
-// inputs cover zeros, subnormals, infinities and NaNs (a NaN comes out as the
-// canonical quiet NaN), signs and magnitudes that overflow or underflow, and
-// pow's integer and fractional exponents; the rest are spread over the
-// ranges each function meets.
+// par_gpu_math_accuracy.xc — Math.exp, Math.ln, Math.pow, Math.tanh,
+// Math.sin, Math.cos, Math.atan and Math.atan2 in `par` blocks whose goal is
+// accuracy (#2107, #2145). Every result must be the CPU's, bit for bit, on
+// every GPU: Metal, CUDA, Vulkan and WebGPU print the same deterministic
+// routines as helpers, and the CPU runs the same ones. The inputs cover
+// zeros, subnormals, infinities and NaNs (a NaN comes out as the canonical
+// quiet NaN), signs and magnitudes that overflow or underflow, pow's integer
+// and fractional exponents, and for the trig functions multiples of pi/2,
+// the argument-reduction and atan/atan2 cutoffs, huge and tiny ratios; the
+// rest are spread over the ranges each function meets.
 //
 // tests/par/math-accuracy-gpu.sh runs this with XC_PAR=gpu on each GPU.
 #import "Stdio.xc"
@@ -22,6 +24,9 @@ float outv[N];
 float pbase[N];
 float pexp[N];
 float pout[N];
+
+float trig0[N];
+float trig1[N];
 
 u32 seed = (u32)0x2107C0DE;
 u32 rnd(void)
@@ -132,6 +137,74 @@ i32 main(void)
         pbase[i] = *(float*)&bb;
         pexp[i] = *(float*)&be;
         }
+    // trig inputs: all 32 x 32 pairs of edge values (for atan2 as (y, x)),
+    // then random values over the exponents each trig function meets.
+    u32 tedge[32];
+    tedge[0]  = (u32)0x00000000; tedge[1]  = (u32)0x80000000; // +-0
+    tedge[2]  = (u32)0x00000001; tedge[3]  = (u32)0x80000001; // min subnormal
+    tedge[4]  = (u32)0x007FFFFF; tedge[5]  = (u32)0x807FFFFF; // max subnormal
+    tedge[6]  = (u32)0x3F490FDB; tedge[7]  = (u32)0x3FC90FDB; // pi/4, pi/2
+    tedge[8]  = (u32)0x3F800000; tedge[9]  = (u32)0xBF800000; // +-1
+    tedge[10] = (u32)0x3F800001; tedge[11] = (u32)0x3F7FFFFF; // 1 +- ulp
+    tedge[12] = (u32)0x40490FDB; tedge[13] = (u32)0x42B00000; // pi, 88
+    tedge[14] = (u32)0xC2D00000; tedge[15] = (u32)0x43490F80; // -104, medium edge
+    tedge[16] = (u32)0x43490F81; tedge[17] = (u32)0x4B000000; // 2^23, 2^23
+    tedge[18] = (u32)0x50000000; tedge[19] = (u32)0x7F7FFFFF; // 2^33, max
+    tedge[20] = (u32)0x7F800000; tedge[21] = (u32)0xFF800000; // +-inf
+    tedge[22] = (u32)0x7FC00000; tedge[23] = (u32)0xFFC12345; // NaNs
+    tedge[24] = (u32)0x7FA00001; tedge[25] = (u32)0x3E800000; // sNaN, 0.25
+    tedge[26] = (u32)0xBF000000; tedge[27] = (u32)0x31000000; // -0.5, atan tiny
+    tedge[28] = (u32)0x31000001; tedge[29] = (u32)0x507FFFFF; // atan tiny +, large edge
+    tedge[30] = (u32)0x40400000; tedge[31] = (u32)0x3EAAAAAB; // 3, 1/3
+    for (u32 i = (u32)0; i < (u32)N; i++)
+        {
+        if (i < (u32)1024)
+            {
+            trig0[i] = *(float*)&tedge[i / (u32)32];
+            trig1[i] = *(float*)&tedge[((i / (u32)32) + (i % (u32)32)) % (u32)32];
+            continue;
+            }
+        u32 h = rnd();
+        u32 k0 = i & (u32)7;
+        u32 b0 = (u32)0;
+        if (k0 == (u32)0)
+            b0 = h;                                        // any bits: huge, NaN, inf
+        else if (k0 == (u32)1)
+            b0 = (h & (u32)0x807FFFFF) | (((u32)120 + ((h >> (u32)3) % (u32)16)) << (u32)23);
+        else if (k0 == (u32)2)
+            b0 = (h & (u32)0x807FFFFF) | (((u32)130 + ((h >> (u32)4) % (u32)20)) << (u32)23);
+        else if (k0 == (u32)3)
+            b0 = (h & (u32)0x807FFFFF) | ((u32)127 << (u32)23);
+        else if (k0 == (u32)4)
+            b0 = (h & (u32)0x80000000) | ((h & (u32)0x7FFFFF) | (((u32)100 + ((h >> (u32)8) % (u32)28)) << (u32)23));
+        else if (k0 == (u32)5)
+            b0 = (h & (u32)0x80000000) | (h & (u32)0x7FFFFF);     // subnormals
+        else if (k0 == (u32)6)
+            b0 = (h & (u32)0x807FFFFF) | (((u32)115 + ((h >> (u32)5) % (u32)30)) << (u32)23);
+        else
+            b0 = (h & (u32)0x80000000) | ((h & (u32)0x7FFFFF) | ((u32)128 << (u32)23));
+        u32 h1 = rnd();
+        u32 k1 = (i >> (u32)3) & (u32)7;
+        u32 b1 = (u32)0;
+        if (k1 == (u32)0)
+            b1 = h1;
+        else if (k1 == (u32)1)
+            b1 = (h1 & (u32)0x807FFFFF) | (((u32)120 + ((h1 >> (u32)3) % (u32)16)) << (u32)23);
+        else if (k1 == (u32)2)
+            b1 = (h1 & (u32)0x807FFFFF) | (((u32)100 + ((h1 >> (u32)4) % (u32)40)) << (u32)23);
+        else if (k1 == (u32)3)
+            b1 = (h1 & (u32)0x807FFFFF) | ((u32)127 << (u32)23);
+        else if (k1 == (u32)4)
+            b1 = (h1 & (u32)0x80000000) | (h1 & (u32)0x7FFFFF);
+        else if (k1 == (u32)5)
+            b1 = (h1 & (u32)0x807FFFFF) | (((u32)115 + ((h1 >> (u32)5) % (u32)30)) << (u32)23);
+        else if (k1 == (u32)6)
+            b1 = (h1 & (u32)0x80000000) | ((h1 & (u32)0x7FFFFF) | ((u32)129 << (u32)23));
+        else
+            b1 = (h1 & (u32)0x807FFFFF) | (((u32)60 + ((h1 >> (u32)6) % (u32)60)) << (u32)23);
+        trig0[i] = *(float*)&b0;
+        trig1[i] = *(float*)&b1;
+        }
 
     par pexp_k :goal(accuracy)
         {
@@ -188,5 +261,61 @@ i32 main(void)
         h = h ^ (u64)*(u32*)&pout[i]; h = h * (u64)0x100000001B3;
         }
     Stdio.printf("pow bad %u hash %016llx\n", bad, h);
+
+    par psin_k :goal(accuracy)
+        {
+        for (u32 i in 0..N)
+            outv[i] = Math.sin(trig0[i]);
+        }
+    bad = (u32)0; h = (u64)0xcbf29ce484222325;
+    for (u32 i = (u32)0; i < (u32)N; i++)
+        {
+        float r = Math.sin(trig0[i]);
+        if (*(u32*)&outv[i] != *(u32*)&r) bad = bad + (u32)1;
+        h = h ^ (u64)*(u32*)&outv[i]; h = h * (u64)0x100000001B3;
+        }
+    Stdio.printf("sin bad %u hash %016llx\n", bad, h);
+
+    par pcos_k :goal(accuracy)
+        {
+        for (u32 i in 0..N)
+            outv[i] = Math.cos(trig0[i]);
+        }
+    bad = (u32)0; h = (u64)0xcbf29ce484222325;
+    for (u32 i = (u32)0; i < (u32)N; i++)
+        {
+        float r = Math.cos(trig0[i]);
+        if (*(u32*)&outv[i] != *(u32*)&r) bad = bad + (u32)1;
+        h = h ^ (u64)*(u32*)&outv[i]; h = h * (u64)0x100000001B3;
+        }
+    Stdio.printf("cos bad %u hash %016llx\n", bad, h);
+
+    par patan_k :goal(accuracy)
+        {
+        for (u32 i in 0..N)
+            outv[i] = Math.atan(trig0[i]);
+        }
+    bad = (u32)0; h = (u64)0xcbf29ce484222325;
+    for (u32 i = (u32)0; i < (u32)N; i++)
+        {
+        float r = Math.atan(trig0[i]);
+        if (*(u32*)&outv[i] != *(u32*)&r) bad = bad + (u32)1;
+        h = h ^ (u64)*(u32*)&outv[i]; h = h * (u64)0x100000001B3;
+        }
+    Stdio.printf("atan bad %u hash %016llx\n", bad, h);
+
+    par patan2_k :goal(accuracy)
+        {
+        for (u32 i in 0..N)
+            outv[i] = Math.atan2(trig0[i], trig1[i]);
+        }
+    bad = (u32)0; h = (u64)0xcbf29ce484222325;
+    for (u32 i = (u32)0; i < (u32)N; i++)
+        {
+        float r = Math.atan2(trig0[i], trig1[i]);
+        if (*(u32*)&outv[i] != *(u32*)&r) bad = bad + (u32)1;
+        h = h ^ (u64)*(u32*)&outv[i]; h = h * (u64)0x100000001B3;
+        }
+    Stdio.printf("atan2 bad %u hash %016llx\n", bad, h);
     return (i32)0;
     }

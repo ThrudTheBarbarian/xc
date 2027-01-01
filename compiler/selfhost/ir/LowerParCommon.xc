@@ -619,6 +619,8 @@
                             if (((IRPinned*)f.pinned().get(q)).val() == pv)
                                 pl = (IRPinned*)f.pinned().get(q);
                         String* en = mslIsPtr(r.ty()) ? mslScalar(mslPointee(r.ty())) : (String*)0;
+                        if (en == (String*)0 && _mAllowF64Locals && mslIsPtr(r.ty()) && IRType.is(mslPointee(r.ty()), tyF64))
+                            en = String.withCString("double");
                         u32 ew = en != (String*)0 ? gpuBytes(mslPointee(r.ty())) : (u32)0;
                         u32 total = (u32)0;
                         if (pl != (IRPinned*)0 && IRType.isAgg(pl.ty()))
