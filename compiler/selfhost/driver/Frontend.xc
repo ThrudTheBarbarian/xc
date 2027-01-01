@@ -2231,8 +2231,10 @@ class FeOptions
         lower.setTaggedElems(classArrayPointersOf(o) && o.targetRow().cpu().equals(String.withCString("arm64"))
                              && !o.targetRow().abi().equals(String.withCString("aapcs64")));
         // The Crypto framework's builtins call kernels the back end emits on
-        // the arm64 rows (#1794); elsewhere caps is 0. As the reference.
-        lower.setCryptoKernels(o.targetRow() != (TargetRow*)0 && o.targetRow().cpu().equals(String.withCString("arm64")));
+        // the arm64 and x86-64 rows (#1794); elsewhere caps is 0. As the
+        // reference.
+        lower.setCryptoKernels(o.targetRow() != (TargetRow*)0 && (o.targetRow().cpu().equals(String.withCString("arm64"))
+                                                                 || o.targetRow().cpu().equals(String.withCString("x86_64"))));
         // On a row whose arena costs its retain and release (#636: arm9), a
         // unit takes the arena only where it may be pointed into: it takes
         // `&arr[i]`, or it is part of a bigger image (no main, -c, a library).

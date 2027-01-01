@@ -8,7 +8,9 @@
 # names xmm16 must be refused by both. amx.s is the same check for the AMX
 # tile instructions and the VNNI and BF16 dot products (#154), whose bytes
 # agree with llvm-mc's; a tile load with no index register (the row stride)
-# and a tile dot product on vector registers must be refused.
+# and a tile dot product on vector registers must be refused. crypto.s is the
+# same check for the Crypto framework's kernels (#1794): PSHUFB, AESENC,
+# AESENCLAST, PCLMULQDQ and PSLLDQ/PSRLDQ, whose bytes agree with llvm-mc's.
 #
 #   bash tests/driver/evex-xmm-high.sh
 set -u
@@ -23,7 +25,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
     -I selfhost/asm -I selfhost/defs > "$W/build.log" 2>&1 \
     || { echo "evex-xmm-high: xtasx86 does not build: $(grep -a error "$W/build.log" | head -2)"; exit 1; }
 fail=0
-for f in evex_high evex_xmm_high amx; do
+for f in evex_high evex_xmm_high amx crypto; do
     "$LN" --dump "tests/asm-x86_64/$f.s" > "$W/a.txt" 2>&1
     cmp -s "$W/a.txt" "tests/asm-x86_64/$f.dump" \
         || { echo "FAIL $f: the driver's assembler: $(diff "$W/a.txt" "tests/asm-x86_64/$f.dump" | head -3 | tr '\n' ' ')"; fail=1; }

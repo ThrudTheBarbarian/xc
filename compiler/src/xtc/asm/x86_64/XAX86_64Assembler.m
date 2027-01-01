@@ -1715,7 +1715,10 @@ static BOOL namesHighZmm(NSString *s) {
                   @"pmaddubsw":@[@0x66,@0x04],
                   // SSE4.1: the signed i32 lane maximum, which is what a
                   // `max` reduction over i32 lowers to (vectorize_maxmin).
-                  @"pmaxsd":@[@0x66,@0x3D], @"pminsd":@[@0x66,@0x39]};
+                  @"pmaxsd":@[@0x66,@0x3D], @"pminsd":@[@0x66,@0x39],
+                  // The Crypto framework's kernels (#1794): SSSE3's byte
+                  // shuffle and AES-NI's middle and last rounds.
+                  @"pshufb":@[@0x66,@0x00], @"aesenc":@[@0x66,@0xDC], @"aesenclast":@[@0x66,@0xDD]};
     });
     NSArray *s38 = sse38[mn];
     if (s38 && a && b && b->kind != OpImm) {
@@ -1726,6 +1729,15 @@ static BOOL namesHighZmm(NSString *s) {
         emitModRM(out, a->reg, b); CLEANUP(); return out;
     }
 
+    // pclmulqdq xmm, xmm/m128, imm8: 66 0F 3A 44 /r ib (#1794). As the port.
+    if ([mn isEqualToString:@"pclmulqdq"] && a && b && c && c->kind == OpImm) {
+        emit8(out, 0x66);
+        emitRex(out, NO, a->reg, b->index, b->kind==OpReg?b->reg:b->base, NO);
+        emit8(out, 0x0F); emit8(out, 0x3A); emit8(out, 0x44);
+        emitModRM(out, a->reg, b);
+        emit8(out, (uint8_t)(c->imm & 0xFF)); CLEANUP(); return out;
+    }
+
     // Shift a vector by an IMMEDIATE: 66 0F <op> /<ext> ib. The register being
     // shifted goes in the r/m field and the opcode extension in reg — the
     // reverse of every form above, which is why it cannot share their table.
@@ -1734,7 +1746,9 @@ static BOOL namesHighZmm(NSString *s) {
         // mnemonic -> @[opcode, /ext]
         sseShiftI = @{@"psrlw":@[@0x71,@2], @"psraw":@[@0x71,@4], @"psllw":@[@0x71,@6],
                       @"psrld":@[@0x72,@2], @"psrad":@[@0x72,@4], @"pslld":@[@0x72,@6],
-                      @"psrlq":@[@0x73,@2], @"psllq":@[@0x73,@6]};
+                      @"psrlq":@[@0x73,@2], @"psllq":@[@0x73,@6],
+                      // the whole register by bytes (#1794)
+                      @"psrldq":@[@0x73,@3], @"pslldq":@[@0x73,@7]};
     });
     NSArray *si = sseShiftI[mn];
     if (si && a && b && a->kind == OpReg && b->kind == OpImm) {
