@@ -58,6 +58,7 @@ typedef pointer parMsgBytes_t(pointer obj, pointer sel, pointer bytes, u64 len, 
 typedef pointer parMsgLen_t(pointer obj, pointer sel, u64 len, u64 opts);
 typedef pointer parMsgNoCopy_t(pointer obj, pointer sel, pointer bytes, u64 len, u64 opts, pointer dealloc);
 typedef void parMsgSetBuf_t(pointer obj, pointer sel, pointer buf, u64 offset, u64 index);
+typedef void parMsgSetBytes_t(pointer obj, pointer sel, pointer bytes, u64 len, u64 index);
 typedef void parMsgSetU_t(pointer obj, pointer sel, u64 v);
 typedef void parMsgDispatch_t(pointer obj, pointer sel, ParMTLSize* grid, ParMTLSize* group);
 typedef u8* parMsgStr_t(pointer obj, pointer sel);
@@ -128,16 +129,23 @@ class ParMetal
 
     // The GPU, for the hardware key auto's learned choices are kept under
     // (ParDevice): "metal:<device name>", or "" when there is none.
+    // Asked after every run (Par.ranAdd), so the name is read from the
+    // device once.
+    static String* _ident;
     static String* identity(void)
         {
         if (!start())
             return String.withCString("");
-        pointer nm = ((parMsg0_t*)_send)(_dev, sel("name"));
-        u8* c = nm != (pointer)0 ? (u8*)((parMsg0_t*)_send)(nm, sel("UTF8String")) : (u8*)0;
-        String* s = String.withCString("metal:");
-        if (c != (u8*)0)
-            s.appendCString(c);
-        return s;
+        if (_ident == (String*)0)
+            {
+            pointer nm = ((parMsg0_t*)_send)(_dev, sel("name"));
+            u8* c = nm != (pointer)0 ? (u8*)((parMsg0_t*)_send)(nm, sel("UTF8String")) : (u8*)0;
+            String* s = String.withCString("metal:");
+            if (c != (u8*)0)
+                s.appendCString(c);
+            _ident = s;
+            }
+        return String.withString(_ident);
         }
 
     static pointer nsString(u8* c)
@@ -448,8 +456,13 @@ class ParMetal
         span[2] = per;
         // The fold kernel reads it: how many partials to combine.
         span[3] = l.nparts;
-        pointer args = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)obj, (u64)l.size, (u64)0);
-        pointer spanB = withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)&span[0], (u64)32, (u64)0);
+        // The block object and the span go into the command itself
+        // (setBytes, up to 4 KB), not into buffers of their own: making and
+        // freeing two buffers a run was two calls into the kernel driver
+        // each (#2189). An object past 4 KB still gets its buffer.
+        bool inlineArgs = l.size <= (i64)4096;
+        pointer args = inlineArgs ? (pointer)0
+                                  : withBytes(_dev, sel("newBufferWithBytes:length:options:"), (pointer)obj, (u64)l.size, (u64)0);
         // The divide-by-zero flag words (header `dz=`), one a site: filled,
         // bound last (#1926).
         u32* flag0 = new u32[ParDevice.dzWords(l)];
@@ -510,7 +523,7 @@ class ParMetal
             }
         // A buffer Metal did not make is nil, and a kernel bound to nil
         // writes nowhere: the block runs on the CPU instead.
-        bool made = args != (pointer)0 && spanB != (pointer)0 && (l.dz == (i64)0 || flagB != (pointer)0);
+        bool made = (inlineArgs || args != (pointer)0) && (l.dz == (i64)0 || flagB != (pointer)0);
         for (u32 i = (u32)0; i < narr; i = i + (u32)1)
             made = made && arrs[i] != (pointer)0;
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
@@ -538,8 +551,6 @@ class ParMetal
                 }
             if (args != (pointer)0)
                 send0(args, sel("release"));
-            if (spanB != (pointer)0)
-                send0(spanB, sel("release"));
             if (flagB != (pointer)0)
                 send0(flagB, sel("release"));
             return ParDevice.cpu("Metal could not make one of its buffers");
@@ -573,8 +584,12 @@ class ParMetal
         pointer cb = send0(_queue, sel("commandBuffer"));
         pointer enc = send0(cb, sel("computeCommandEncoder"));
         ((parMsgP_t*)_send)(enc, sel("setComputePipelineState:"), pso);
-        setBuf(enc, sel("setBuffer:offset:atIndex:"), args, (u64)0, (u64)0);
-        setBuf(enc, sel("setBuffer:offset:atIndex:"), spanB, (u64)0, (u64)1);
+        parMsgSetBytes_t* setBytes = (parMsgSetBytes_t*)_send;
+        if (inlineArgs)
+            setBytes(enc, sel("setBytes:length:atIndex:"), (pointer)obj, (u64)l.size, (u64)0);
+        else
+            setBuf(enc, sel("setBuffer:offset:atIndex:"), args, (u64)0, (u64)0);
+        setBytes(enc, sel("setBytes:length:atIndex:"), (pointer)&span[0], (u64)32, (u64)1);
         u64 slot = (u64)2;
         for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
             {
@@ -665,7 +680,6 @@ class ParMetal
             e.cb = cb;
             e.flagB = flagB;
             e.args = args;
-            e.spanB = spanB;
             e.nbuf = nbuf;
             for (u32 i = (u32)0; i < nbuf; i = i + (u32)1)
                 e.bufs[i] = bufs[i];
@@ -720,8 +734,8 @@ class ParMetal
         l.fold(proto, &parts[0]);
         for (u32 i = (u32)0; i < nred; i = i + (u32)1)
             send0(reds[i], sel("release"));
-        send0(args, sel("release"));
-        send0(spanB, sel("release"));
+        if (args != (pointer)0)
+            send0(args, sel("release"));
         // For auto: the whole run (copies in and out included), without the
         // one-off pipeline build; for XC_PAR_REPORT, the GPU's own time too.
         i64 took = ParDevice.nowUs() - started;
@@ -1095,8 +1109,7 @@ class ParMetalDeferred : ParDeferred
     {
     pointer cb;
     pointer flagB;
-    pointer args;
-    pointer spanB;
+    pointer args;           // 0: the object went in the command (setBytes)
     pointer bufs[16];
     u32 nbuf;
     pointer globs[16];
@@ -1122,8 +1135,8 @@ class ParMetalDeferred : ParDeferred
             send0(bufs[i], ParMetal.sel("release"));
         for (u32 i = (u32)0; i < nglob; i = i + (u32)1)
             send0(globs[i], ParMetal.sel("release"));
-        send0(args, ParMetal.sel("release"));
-        send0(spanB, ParMetal.sel("release"));
+        if (args != (pointer)0)
+            send0(args, ParMetal.sel("release"));
         double t0 = ((parMsgD_t*)gMtlSend)(cb, ParMetal.sel("GPUStartTime"));
         double t1 = ((parMsgD_t*)gMtlSend)(cb, ParMetal.sel("GPUEndTime"));
         i64 gpuUs = (i64)((t1 - t0) * 1000000.0);

@@ -92,6 +92,8 @@ class ParMMDesc : Object
     bool _skTried;
     u8* _skKernel;
     u32 _sgx;
+    u32 _sgx1;          // Metal's k-order form of it: 8 columns a workgroup (#2189)
+    bool _sk8;          // and this run takes it (kernel)
     bool _skRow;        // the skinny run's row form: B's k stride is 1
     bool _skPtxTried;
     u8* _skPtx;         // the row form in PTX (CUDA), made once
@@ -1513,6 +1515,7 @@ class ParGemmGpu
         // (kernel decides): a workgroup of 256 output columns.
         d._sk = r1 - r0 <= (i64)PAR_SKINNY_ROWS;
         d._skUsed = false;
+        d._sk8 = false;
         // B contiguous along k (decode's weight, [n, k] row-major): the
         // kernel's row form, a thread a column, so 256 columns a workgroup.
         d._skRow = v[7] == (i64)1;
@@ -1526,6 +1529,9 @@ class ParGemmGpu
             cols = (i64)4;
             }
         d._sgx = (u32)((w + cols - (i64)1) / cols);
+        // The k order, B contiguous along k: Metal's skinny kernel takes 8
+        // columns a workgroup (mslSkinnyRows).
+        d._sgx1 = d._sk && d._skRow && !d._fast && !d._lanes ? (u32)((w + (i64)7) / (i64)8) : (u32)0;
         return d._gx <= (u32)65535 && d._gy <= (u32)65535;
         }
 
@@ -1597,10 +1603,12 @@ class ParGemmGpu
                 if (ParDevice.tracing())
                     Log.info("par: the skinny matrix kernel (%s):\n%s", kind, d._skKernel);
                 }
-            if (d._skKernel != (u8*)0 && d._sgx <= (u32)65535)
+            u32 gx = d._sgx1 != (u32)0 ? d._sgx1 : d._sgx;
+            if (d._skKernel != (u8*)0 && gx <= (u32)65535)
                 {
                 d._skUsed = true;
-                d._gx = d._sgx;
+                d._sk8 = d._sgx1 != (u32)0;
+                d._gx = gx;
                 d._gy = (u32)1;
                 return d._skKernel;
                 }
@@ -1685,7 +1693,7 @@ class ParGemmGpu
             {
             if (ParDevice.reporting())
                 Log.info("par: %s: a matrix product of few rows, run skinny (%u workgroups of %u columns%s)",
-                         ParDevice.shown(proto.parName()), d._gx, d._lanes ? (u32)4 : d._skRow ? (u32)256 : (u32)PAR_SKINNY_COLS,
+                         ParDevice.shown(proto.parName()), d._gx, d._lanes ? (u32)4 : d._sk8 ? (u32)8 : d._skRow ? (u32)256 : (u32)PAR_SKINNY_COLS,
                          d._lanes ? ", in 64 lanes" : d._skRow ? ", by rows of B" : "");
             return;
             }
@@ -1850,6 +1858,8 @@ class ParGemmGpu
             s.appendFormat(", device %s* b%u [[buffer(%u)]]", (i32)i == d._ib ? btype : "float", i, i + (u32)2);
         s.appendCString(", uint tid [[thread_index_in_threadgroup]], uint2 grp [[threadgroup_position_in_grid]])\n{\n");
         s.appendFormat("    threadgroup float Bs[%u];\n    threadgroup float As[%u];\n", KT * CB, R * KT);
+        if (!d._fast)
+            s.appendFormat("    threadgroup float Ps[%u];\n", R * (u32)8 * (u32)65);
         u8* names[12];
         names[0] = "W"; names[1] = "H"; names[2] = "K"; names[3] = "oA"; names[4] = "yA"; names[5] = "kA";
         names[6] = "oB"; names[7] = "kB"; names[8] = "xB"; names[9] = "oC"; names[10] = "yC"; names[11] = "xC";
@@ -1929,6 +1939,28 @@ class ParGemmGpu
                         "    const uint rl = rows - 1u;\n    const uint c = tid / 64u, ln = tid % 64u;\n"
                         "    const uint x = grp.x * 4u + c;\n    const uint bx = oB + min(x, W - 1u) * xB;\n"
                         "    const uint kb = K - K % 64u;\n");
+        // One row (decode): its lane's chain alone, four steps' elements
+        // loaded before any is added, the seven rows the loop below would
+        // repeat left out (#2189). The same chain, into row 0's partials.
+        s.appendFormat("    if (rows == 1u) {\n        const uint a0 = oA + r0 * yA;\n        float s0 = 0.0f;\n"
+                       "        const uint kb4 = kb - kb %% 256u;\n        uint j = 0;\n"
+                       "        for (; j < kb4; j += 256u) {\n            const uint k = j + ln;\n"
+                       "            const float b0 = %@, b1 = %@, b2 = %@, b3 = %@;\n"
+                       "            const float x0 = A[a0 + k * kA], x1 = A[a0 + (k + 64u) * kA], x2 = A[a0 + (k + 128u) * kA], x3 = A[a0 + (k + 192u) * kA];\n"
+                       "            { float p = x0 * b0; s0 = s0 + p; } { float p = x1 * b1; s0 = s0 + p; }\n"
+                       "            { float p = x2 * b2; s0 = s0 + p; } { float p = x3 * b3; s0 = s0 + p; }\n        }\n"
+                       "        for (; j < kb; j += 64u) {\n            const uint k = j + ln;\n            const float b = %@;\n"
+                       "            { float p = A[a0 + k * kA] * b; s0 = s0 + p; }\n        }\n"
+                       "        if (kb + ln < K) {\n            const uint k = kb + ln;\n            const float b = %@;\n"
+                       "            { float p = A[a0 + k * kA] * b; s0 = s0 + p; }\n        }\n"
+                       "        part[(c * %uu) * 64u + ln] = s0;\n"
+                       "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                       "        if (ln == 0u && x < W) {\n            float t = 0.0f;\n"
+                       "            for (uint i = 0; i < 64u; i++) t = t + part[(c * %uu) * 64u + i];\n"
+                       "            C[oC + r0 * yC + x * xC] = t;\n        }\n        return;\n    }\n",
+                       String.withFormat(wid, "bx + k"), String.withFormat(wid, "bx + k + 64u"),
+                       String.withFormat(wid, "bx + k + 128u"), String.withFormat(wid, "bx + k + 192u"),
+                       String.withFormat(wid, "bx + k"), String.withFormat(wid, "bx + k"), R, R);
         for (u32 y = (u32)0; y < R; y = y + (u32)1)
             s.appendFormat("    const uint a%u = oA + (r0 + min(%uu, rl)) * yA;\n    float s%u = 0.0f;\n", y, y, y);
         s.appendFormat("    for (uint j = 0; j < kb; j += 64u) {\n        const uint k = j + ln;\n        const float b = %@;\n",
@@ -1966,16 +1998,119 @@ class ParGemmGpu
         u8* pk = d._bt == (u32)1 ? "packed_ushort4" : d._bt == (u32)2 ? "packed_half4" : "packed_float4";
         u8* w4 = d._bt == (u32)1 ? "float4(as_type<float>(uint(q.x) << 16), as_type<float>(uint(q.y) << 16), as_type<float>(uint(q.z) << 16), as_type<float>(uint(q.w) << 16))"
                  : d._bt == (u32)2 ? "float4(q)" : "float4(q)";
+        // One row in the k order (decode): a workgroup of 8 columns (fits,
+        // _sgx1). A thread a column, reading its row alone, left 1024
+        // threads for 1024 columns waiting on memory, 245 us for a 4 MB
+        // weight (#2189). Here the group's 256 threads read 256 k of its 8
+        // rows of B side by side, four elements a load, and form the
+        // products; each column's thread then adds its 256 to its sum in k
+        // order, 32 read from the group's memory before any is added: the
+        // same products, the same chain from +0.0. A column past W reads the
+        // last and is not stored. What is left is the chain itself, K adds
+        // one after another: 70 us at K = 2048.
+        if (!d._fast)
+            s.appendFormat("    if (kB == 1u && rows == 1u) {\n"
+                           "        const uint cb1 = grp.x * 8u;\n        const uint a0 = oA + r0 * yA;\n        float c = 0.0f;\n"
+                           "        const uint kq = (tid %% 64u) * 4u, c0 = tid / 64u, c1 = c0 + 4u;\n"
+                           "        const uint x0 = min(cb1 + c0, W - 1u), x1 = min(cb1 + c1, W - 1u);\n"
+                           "        for (uint k0 = 0; k0 < K; k0 += 256u) {\n"
+                           "            if (k0 + 256u <= K && kA == 1u) {\n"
+                           "                const %s u0 = *(device const %s*)(B + oB + x0 * xB + k0 + kq);\n"
+                           "                const %s u1 = *(device const %s*)(B + oB + x1 * xB + k0 + kq);\n"
+                           "                const float4 a = float4(*(device const packed_float4*)(A + a0 + k0 + kq));\n"
+                           "                { const %s q = u0; const float4 b = %s; const uint o = c0 * 257u + kq;\n"
+                           "                  Ps[o] = a.x * b.x; Ps[o + 1u] = a.y * b.y; Ps[o + 2u] = a.z * b.z; Ps[o + 3u] = a.w * b.w; }\n"
+                           "                { const %s q = u1; const float4 b = %s; const uint o = c1 * 257u + kq;\n"
+                           "                  Ps[o] = a.x * b.x; Ps[o + 1u] = a.y * b.y; Ps[o + 2u] = a.z * b.z; Ps[o + 3u] = a.w * b.w; }\n"
+                           "            } else {\n"
+                           "                for (uint e = tid; e < 2048u; e += 256u) {\n"
+                           "                    const uint col = e / 256u, kk = e %% 256u, gk = k0 + kk, gx = cb1 + col;\n"
+                           "                    float p = 0.0f;\n"
+                           "                    if (gk < K && gx < W) { const float b = %@; const float a = A[a0 + gk * kA]; p = a * b; }\n"
+                           "                    Ps[col * 257u + kk] = p;\n                }\n            }\n"
+                           "            threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                           "            if (tid < 8u) {\n                const uint n = min(256u, K - k0);\n                uint kk = 0;\n"
+                           "                for (; kk + 32u <= n; kk += 32u) {\n"
+                           "                    float p[32];\n"
+                           "                    for (uint i = 0; i < 32u; i++) p[i] = Ps[tid * 257u + kk + i];\n"
+                           "                    for (uint i = 0; i < 32u; i++) c = c + p[i];\n                }\n"
+                           "                for (; kk < n; kk++) c = c + Ps[tid * 257u + kk];\n            }\n"
+                           "            threadgroup_barrier(mem_flags::mem_threadgroup);\n        }\n"
+                           "        if (tid < 8u && cb1 + tid < W) C[oC + r0 * yC + (cb1 + tid) * xC] = c;\n"
+                           "        return;\n    }\n",
+                           pk, pk, pk, pk, pk, w4, pk, w4, String.withFormat(wid, "oB + gx * xB + gk"));
+        // Up to PAR_SKINNY_ROWS rows, the same way: 64 k of the group's 8
+        // columns a step, two elements a load, the products of every row
+        // (a row past `rows` repeats the last and is not stored), and a
+        // thread for each row and column adding its 64 in k order.
+        if (!d._fast)
+            {
+            u8* p2 = d._bt == (u32)1 ? "packed_ushort2" : d._bt == (u32)2 ? "packed_half2" : "packed_float2";
+            u8* bx2 = d._bt == (u32)1 ? "as_type<float>(uint(q.x) << 16)" : "float(q.x)";
+            u8* by2 = d._bt == (u32)1 ? "as_type<float>(uint(q.y) << 16)" : "float(q.y)";
+            s.appendFormat("    if (kB == 1u && rows <= %uu) {\n"
+                           "        const uint cb1 = grp.x * 8u;\n        const uint rl = rows - 1u;\n"
+                           "        const uint lc = tid / 32u, kp = (tid %% 32u) * 2u;\n"
+                           "        const uint xl = min(cb1 + lc, W - 1u);\n"
+                           "        const uint cr = tid / 8u, cc = tid %% 8u;\n        float c = 0.0f;\n"
+                           "        for (uint k0 = 0; k0 < K; k0 += 64u) {\n"
+                           "            if (k0 + 64u <= K && kA == 1u) {\n"
+                           "                const %s q = *(device const %s*)(B + oB + xl * xB + k0 + kp);\n"
+                           "                float2 av[%u];\n"
+                           "                for (uint r = 0; r < %uu; r++) av[r] = float2(*(device const packed_float2*)(A + oA + (r0 + min(r, rl)) * yA + k0 + kp));\n"
+                           "                const float b0 = %s, b1 = %s;\n"
+                           "                for (uint r = 0; r < %uu; r++) { const uint o = (r * 8u + lc) * 65u + kp; Ps[o] = av[r].x * b0; Ps[o + 1u] = av[r].y * b1; }\n"
+                           "            } else {\n"
+                           "                for (uint e = tid; e < 512u; e += 256u) {\n"
+                           "                    const uint col = e / 64u, kk = e %% 64u, gk = k0 + kk, gx = cb1 + col;\n"
+                           "                    const bool in = gk < K && gx < W;\n"
+                           "                    const float b = in ? %@ : 0.0f;\n"
+                           "                    for (uint r = 0; r < %uu; r++) {\n"
+                           "                        float p = 0.0f;\n"
+                           "                        if (in) { const float a = A[oA + (r0 + min(r, rl)) * yA + gk * kA]; p = a * b; }\n"
+                           "                        Ps[(r * 8u + col) * 65u + kk] = p;\n                    }\n                }\n            }\n"
+                           "            threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+                           "            if (tid < %uu) {\n                const uint n = min(64u, K - k0);\n"
+                           "                threadgroup const float* P = Ps + (cr * 8u + cc) * 65u;\n                uint kk = 0;\n"
+                           "                for (; kk + 32u <= n; kk += 32u) {\n                    float p[32];\n"
+                           "                    for (uint i = 0; i < 32u; i++) p[i] = P[kk + i];\n"
+                           "                    for (uint i = 0; i < 32u; i++) c = c + p[i];\n                }\n"
+                           "                for (; kk < n; kk++) c = c + P[kk];\n            }\n"
+                           "            threadgroup_barrier(mem_flags::mem_threadgroup);\n        }\n"
+                           "        if (tid < %uu && cr < rows && cb1 + cc < W) C[oC + (r0 + cr) * yC + (cb1 + cc) * xC] = c;\n"
+                           "        return;\n    }\n",
+                           R, p2, p2, R, R, bx2, by2, R, String.withFormat(wid, "oB + gx * xB + gk"), R, R * (u32)8, R * (u32)8);
+            }
         s.appendCString("    if (kB == 1u) {\n"
                         "        const uint x = grp.x * 256u + tid;\n"
                         "        if (x >= W) return;\n"
                         "        const uint bx = oB + x * xB;\n"
                         "        const uint K4 = kA == 1u ? K & ~3u : 0u;\n");
-        // One row.
+        // One row (in the k order only with fused multiply-adds: the
+        // forms above take the rest). A thread's loads do not wait for its
+        // sum, so sixteen elements a pass are loaded before any is added
+        // (#2189); the sum is the same chain.
         s.appendCString("        if (rows == 1u) {\n"
                         "            const uint a0 = oA + r0 * yA;\n"
                         "            float c = 0.0f;\n"
                         "            uint k = 0;\n"
+                        "            const uint K16 = K4 & ~15u;\n"
+                        "            for (; k < K16; k += 16u) {\n");
+        s.appendFormat("                %s q0 = *(device const %s*)(B + bx + k), q1 = *(device const %s*)(B + bx + k + 4u);\n"
+                       "                %s q2 = *(device const %s*)(B + bx + k + 8u), q3 = *(device const %s*)(B + bx + k + 12u);\n"
+                       "                float4 a0v = float4(*(device const packed_float4*)(A + a0 + k)), a1v = float4(*(device const packed_float4*)(A + a0 + k + 4u));\n"
+                       "                float4 a2v = float4(*(device const packed_float4*)(A + a0 + k + 8u)), a3v = float4(*(device const packed_float4*)(A + a0 + k + 12u));\n",
+                       pk, pk, pk, pk, pk, pk);
+        for (u32 v = (u32)0; v < (u32)4; v = v + (u32)1)
+            {
+            s.appendFormat("                { %s q = q%u; float4 b = %s; float4 a = a%uv;\n", pk, v, w4, v);
+            if (d._fast)
+                s.appendCString("                  c = fma(a.x, b.x, c); c = fma(a.y, b.y, c); c = fma(a.z, b.z, c); c = fma(a.w, b.w, c); }\n");
+            else
+                s.appendCString("                  { float p = a.x * b.x; c = c + p; } { float p = a.y * b.y; c = c + p; }\n"
+                                "                  { float p = a.z * b.z; c = c + p; } { float p = a.w * b.w; c = c + p; } }\n");
+            }
+        s.appendCString("            }\n"
                         "            for (; k < K4; k += 4u) {\n");
         s.appendFormat("                %s q = *(device const %s*)(B + bx + k);\n"
                        "                float4 b = %s;\n"

@@ -322,6 +322,15 @@ i32 gParRanApi;
 bool gParApiTrips[512];
 #endif
 bool gParLastTrips;     // the kernel wantsTrips last chose
+// hasTripsVariant's answers: source, kind (| 128 for native) and answer,
+// the oldest replaced once full.
+#define PAR_TV_SLOTS 64
+pointer gParTvSrc[PAR_TV_SLOTS];
+u8 gParTvKind[PAR_TV_SLOTS];
+bool gParTvHas[PAR_TV_SLOTS];
+u32 gParTvN;
+u32 gParTvNext;
+i32 gParTvLock;
 
 // Why a GPU interface did not take a block, held while another one still may
 // (CUDA, then Vulkan): said only if the block then runs on the CPU, so that a
@@ -5088,13 +5097,53 @@ class ParDevice
     // variant where the block has one, the plain one where it has not.
     // Whether the block carries a trips variant of this kind: sectionOf
     // asked for the variant returns it, or the plain kernel where there is none.
+    // Whether src carries a trips variant of kind, found once for each
+    // source (by its address, as the runtimes keep their pipelines): the
+    // search reads every section to its end, some 7 us of each run of a
+    // library block, whose sources are long (#2189).
     static bool hasTripsVariant(u8* src, u8* kind, bool native)
         {
+        u8 key = native ? (u8)(kind[0] | (u8)128) : kind[0];
+        bool found = false;
+        bool has = false;
+        ParDevice.tvLock();
+        for (u32 i = (u32)0; i < gParTvN && !found; i = i + (u32)1)
+            if (gParTvSrc[i] == src && gParTvKind[i] == key)
+                {
+                found = true;
+                has = gParTvHas[i];
+                }
+        ParDevice.tvUnlock();
+        if (found)
+            return has;
         bool w = gParWantTrips;
         gParWantTrips = true;
         u8* r = ParDevice.sectionOf(src, kind, native);
         gParWantTrips = w;
-        return r != (u8*)0 && headerHasTrips(r);
+        has = r != (u8*)0 && headerHasTrips(r);
+        ParDevice.tvLock();
+        u32 at = gParTvN < (u32)PAR_TV_SLOTS ? gParTvN : gParTvNext % (u32)PAR_TV_SLOTS;
+        if (gParTvN < (u32)PAR_TV_SLOTS)
+            gParTvN = gParTvN + (u32)1;
+        else
+            gParTvNext = gParTvNext + (u32)1;
+        gParTvSrc[at] = src;
+        gParTvKind[at] = key;
+        gParTvHas[at] = has;
+        ParDevice.tvUnlock();
+        return has;
+        }
+
+    static void tvLock(void)
+        {
+        while (_xt_atomic_cas_i32((pointer)&gParTvLock, (i32)0, (i32)1) == (i32)0)
+            {
+            }
+        }
+
+    static void tvUnlock(void)
+        {
+        _xt_atomic_store_i32((pointer)&gParTvLock, (i32)0);
         }
 
     static bool headerHasTrips(u8* s)

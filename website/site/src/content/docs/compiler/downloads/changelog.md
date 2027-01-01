@@ -28,6 +28,17 @@ Everything since 1.1.
   is built by the compiler and carried in the module's own image; classes from
   libraries and plugins are found in theirs, with the same results as before,
   including for an unknown name.
+- **A product of one to eight rows costs less per call on the GPU on arm64
+  macOS** (#2189). `Inference.linear` in the k order runs a new Metal
+  kernel: a workgroup's threads read eight rows of the weight side by side
+  and form the products, and a thread for each output adds them in k order,
+  with the same results bit for bit. In the 64-lane order, one row no longer
+  computes seven unused ones. A run's arguments go inside the command
+  instead of into buffers of their own, and each kernel's section is found
+  once. A call with x `[1, 2048]` and a bf16 weight `[1024, 2048]` under
+  `XC_PAR=gpu`, its result read after each call, takes 0.19 ms (from 0.39)
+  in the k order and 0.15 ms (from 0.23) in the 64 lanes; some 0.1 ms of
+  that is Metal's own time to run a command buffer and report it done.
 - **A `Math` function called twice with the same arguments is computed
   once** (#2117), when optimising: `Math.exp(-x)` written twice, or repeated
   by inlining, is one call, in a block or in a branch of the one that made
