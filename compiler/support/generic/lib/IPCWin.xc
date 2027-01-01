@@ -379,34 +379,43 @@ class IPCWinPeer
         }
 
     // A client of a system worker: its process when the worker's account
-    // may open it, else its user and groups from its token, which the pipe
+    // may open it, and its user and groups from its token, which the pipe
     // gives once the client has written (at identification level only, as
-    // the client asks; the worker cannot act as it).
+    // the client asks; the worker cannot act as it). A process of another
+    // account that has let the worker open it (IPCWinPeer.grantDup) still
+    // does not give up its token: the token has its own protection. Then the
+    // process stays open (for SharedBuffers) and the token comes from the
+    // pipe.
     static IPCWinPeer* fromPipe(IPCWinPipe* pipe, u32 pid)
         {
+        if (pid == (u32)0)
+            return (IPCWinPeer*)0;
         IPCWinPeer* p = IPCWinPeer.open(pid);
-        if (p != (IPCWinPeer*)0 || pid == (u32)0)
+        if (p != (IPCWinPeer*)0 && p.user != (String*)0)
             return p;
         // A client of a system worker lets that worker's account take handles
         // from its process (IPCWinPeer.grantDup) before its hello, which is
         // the pipe's first data.
         if (!pipe.waitData((u32)5000))
-            return (IPCWinPeer*)0;
-        p = IPCWinPeer.open(pid);
-        if (p != (IPCWinPeer*)0)
             return p;
+        if (p == (IPCWinPeer*)0)
+            p = IPCWinPeer.open(pid);
         if (ImpersonateNamedPipeClient(pipe.h) == (i32)0)
-            return (IPCWinPeer*)0;
+            return p;
         pointer tok = (pointer)0;
         i32 ok = OpenThreadToken(GetCurrentThread(), (u32)8, (i32)1, &tok);   // TOKEN_QUERY, as this process
         if (RevertToSelf() == (i32)0)
             ExitProcess((u32)1);                                   // never go on as the client
         if (ok == (i32)0)
-            return (IPCWinPeer*)0;
-        p = new IPCWinPeer();
-        p.pid = pid;
+            return p;
+        if (p == (IPCWinPeer*)0)
+            {
+            p = new IPCWinPeer();
+            p.pid = pid;
+            }
         p.token = tok;
-        p.user = IPCWinText.userOfToken(tok);
+        if (p.user == (String*)0)
+            p.user = IPCWinText.userOfToken(tok);
         return p;
         }
 
@@ -430,7 +439,9 @@ class IPCWinPeer
     // its OpenProcess asks beside it, added to this process's own DACL. A
     // client of a system worker calls this once the worker's requirement is
     // checked, so the worker can open this process and pass SharedBuffer
-    // sections both ways. False when the DACL cannot be changed.
+    // sections both ways. Its token is not opened this way: a token has its
+    // own protection, so the worker reads who the client is from the pipe.
+    // False when the DACL cannot be changed.
     static bool grantDup(String* sid)
         {
         if (sid == (String*)0 || sid.byteLength() == (u32)0)
