@@ -1,6 +1,9 @@
 a 2 2
 b 3 3
 c 2 2
+dealloc 4
+d 12 12
+dealloc 12
 dealloc 2
 dealloc 3
 dealloc 2

@@ -10684,7 +10684,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         [self rbvDeclsIn:k class:cls assigned:assigned into:out];
     }
 
-// Does this call reach a function, or a static method, that returns the class
+// Does this call reach a function, or a method, that returns the class
 // by value? A cycle of such returns counts as not. The port's rbvCallByValue.
 - (BOOL)rbvCallByValue:(XTASTNode*)e
     {
@@ -10706,12 +10706,25 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
     else if (e.nodeKind == XTASTNodeKindMethodCallExpr)
         {
         XTMethodCallExprNode* c = (XTMethodCallExprNode*)e;
-        if ([c.receiver isKindOfClass:[XTIdentifierNode class]] && self.classesByName[((XTIdentifierNode*)c.receiver).identName])
+        BOOL staticReceiver = [c.receiver isKindOfClass:[XTIdentifierNode class]]
+                              && self.classesByName[((XTIdentifierNode*)c.receiver).identName] != nil;
+        NSString* owner = c.resolvedClassName;
+        if (owner.length == 0 && staticReceiver)
+            owner = ((XTIdentifierNode*)c.receiver).identName;
+        if (owner.length == 0)
+            {
+            XTType* rt = c.receiver.resolvedType;
+            if (rt && rt.kind == XTTypeKindClass && [rt isKindOfClass:[XTPointerType class]])
+                rt = ((XTPointerType*)rt).pointeeType;
+            if (rt && rt.kind == XTTypeKindClass)
+                owner = rt.displayName;
+            }
+        if (owner.length > 0)
             {
             XTMethodDeclNode* md = nil;
             NSString* mangled = c.resolvedMangledName;
             for (int pass = 0; pass < 2 && !md; pass++)
-                for (XTClassDeclNode* cd = self.classDeclsByName[((XTIdentifierNode*)c.receiver).identName]; cd && !md;
+                for (XTClassDeclNode* cd = self.classDeclsByName[owner]; cd && !md;
                      cd = cd.parentName ? self.classDeclsByName[cd.parentName] : nil)
                     for (XTMethodDeclNode* m in cd.methods)
                         {
@@ -10724,7 +10737,7 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
                             break;
                             }
                         }
-            if (md && md.isStatic)
+            if (md && (!staticReceiver || md.isStatic))
                 {
                 decl = md;
                 body = md.body;
@@ -10755,9 +10768,9 @@ static XTIROpcode binaryOpcodeFor(XTBinaryOp op, XTType* resolvedType, BOOL* isC
         XTASTNode* v = r.values.firstObject;
         if (v && [v isKindOfClass:[XTIdentifierNode class]] && [inst containsObject:((XTIdentifierNode*)v).identName])
             return YES;
-        // `return makeV();`: a call to a function or static method that itself
+        // `return makeV();`: a call to a function or method that itself
         // returns the class by value hands back an instance, which leaves by
-        // value too (#758).
+        // value too (#758, #2210).
         return v && (v.nodeKind == XTASTNodeKindCallExpr || v.nodeKind == XTASTNodeKindMethodCallExpr)
                && [self valueClassForASTType:v.resolvedType] && [self rbvCallByValue:v];
         }

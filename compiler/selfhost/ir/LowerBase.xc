@@ -17595,9 +17595,9 @@ class ClassInfo
             Node* e = n.kid((u32)0);
             if (e.kind() == (u16)nkIdent && e.name() != 0 && inst.get((Hashable*)e.name()) != 0)
                 return true;
-            // `return makeV();`: a call to a function or static method that
-            // itself returns the class by value hands back an instance, which
-            // leaves by value too (#758).
+            // `return makeV();`: a call to a function or method that itself
+            // returns the class by value hands back an instance, which leaves
+            // by value too (#758, #2210).
             return (e.kind() == (u16)nkCall || e.kind() == (u16)nkMethodCall) && valueClassOf(e.ty()) != 0
                    && rbvCallByValue(e);
             }
@@ -17609,7 +17609,7 @@ class ClassInfo
         return false;
         }
 
-    // Does this call reach a function, or a static method, that returns the
+    // Does this call reach a function, or a method, that returns the
     // class by value? A cycle of such returns (f returns g(), g returns f())
     // counts as not.
     bool rbvCallByValue(Node* e)
@@ -17631,11 +17631,21 @@ class ClassInfo
         else if (e.kind() == (u16)nkMethodCall && e.kidCount() > (u32)0)
             {
             Node* rv = e.kid((u32)0);
-            ClassInfo* ci = rv.kind() == (u16)nkIdent && rv.name() != 0 ? classFor(rv.name()) : (ClassInfo*)0;
+            bool staticReceiver = rv.kind() == (u16)nkIdent && rv.name() != 0 && classFor(rv.name()) != (ClassInfo*)0;
+            ClassInfo* ci = e.cls() != 0 ? classFor(e.cls()) : (ClassInfo*)0;
+            if (ci == 0 && staticReceiver)
+                ci = classFor(rv.name());
+            if (ci == 0 && rv.ty() != 0)
+                {
+                String* rt = rv.ty();
+                if (Types.isPointer(rt))
+                    rt = pointeeOf(rt);
+                ci = classFor(stripQual(rt));
+                }
             if (ci != 0)
                 {
                 decl = methodDeclFor(ci, e);
-                if (decl != 0 && decl.hasFlag((u32)NF_STATIC))
+                if (decl != 0 && (!staticReceiver || decl.hasFlag((u32)NF_STATIC)))
                     body = methodBody(decl);
                 else
                     decl = (Node*)0;
