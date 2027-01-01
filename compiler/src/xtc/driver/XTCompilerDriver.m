@@ -62,6 +62,23 @@ static BOOL XTSharesLibStdState(XTTarget* t)
     return XTSharesStdState(t) || (t && [t.cpu isEqualToString:@"wasm32"]);
     }
 
+// The statements returning a new instance of class k, k in [lo, hi): a
+// binary search of k over the names (#2148's table, pointer-free). As the
+// port's classTableMake.
+static void XTClassTableMake(NSMutableString* src, NSArray<NSString*>* names, NSUInteger lo, NSUInteger hi)
+    {
+    if (hi - lo == 1)
+        {
+        [src appendFormat:@"return (Object*)new %@();\n", names[lo]];
+        return;
+        }
+    NSUInteger mid = (lo + hi) / 2;
+    [src appendFormat:@"if (k < (i32)%lu)\n{\n", (unsigned long)mid];
+    XTClassTableMake(src, names, lo, mid);
+    [src appendString:@"}\n"];
+    XTClassTableMake(src, names, mid, hi);
+    }
+
 @implementation XTCompilerDriver
     {
     NSUInteger _goalDirective;   // the unit's #goal, read after preprocessing
@@ -1947,10 +1964,26 @@ static NSString* libraryAbiId(NSString* output)
             size = 8;
             while (size < n * 2)
                 size = size * 2;
-            NSMutableString* nl = [NSMutableString string];
+            // The names as one run of bytes, each ended by a 0, and each
+            // one's offset in it: integers alone, so the table is static data
+            // with no relocation and no load-time constructor fills it
+            // (an array of string pointers needed one in every module).
+            NSMutableString* nb = [NSMutableString string];
+            NSMutableString* no = [NSMutableString string];
+            NSUInteger at = 0;
             for (NSUInteger i = 0; i < n; i++)
-                [nl appendFormat:@"%@\"%@\"", i ? @", " : @"", names[i]];
-            [src appendFormat:@"static u8* _xtc_cn_%u[%lu] = { %@ };\n", h, (unsigned long)n, nl];
+                {
+                [no appendFormat:@"%@%lu", i ? @", " : @"", (unsigned long)at];
+                for (const char* p = names[i].UTF8String; *p; p++)
+                    {
+                    [nb appendFormat:@"%@%u", at ? @", " : @"", (unsigned)(uint8_t)*p];
+                    at++;
+                    }
+                [nb appendFormat:@"%@0", at ? @", " : @""];
+                at++;
+                }
+            [src appendFormat:@"static u8 _xtc_cnb_%u[%lu] = { %@ };\n", h, (unsigned long)at, nb];
+            [src appendFormat:@"static u32 _xtc_co_%u[%lu] = { %@ };\n", h, (unsigned long)n, no];
             NSMutableArray<NSNumber*>* buckets = [NSMutableArray array];
             for (NSUInteger i = 0; i < size; i++)
                 [buckets addObject:@0];
@@ -1972,18 +2005,21 @@ static NSString* libraryAbiId(NSString* output)
             for (NSUInteger i = 0; i < size; i++)
                 [bl appendFormat:@"%@%lu", i ? @", " : @"", (unsigned long)buckets[i].unsignedIntegerValue];
             [src appendFormat:@"static u32 _xtc_cb_%u[%lu] = { %@ };\n", h, (unsigned long)size, bl];
-            for (NSString* cn in names)
-                [src appendFormat:@"static Object* _xtc_cf_%@(void)\n{\nreturn (Object*)new %@();\n}\n", cn, cn];
-            NSMutableString* fl = [NSMutableString string];
-            for (NSUInteger i = 0; i < n; i++)
-                [fl appendFormat:@"%@&_xtc_cf_%@", i ? @", " : @"", names[i]];
-            [src appendFormat:@"static callback _xtc_cm_%u[%lu] Object*(void) = { %@ };\n", h, (unsigned long)n, fl];
+            // A new instance of class k, by its index: a function rather than
+            // a table of function pointers, for the same reason. A binary
+            // search of k, so a hit takes log2(n) tests, not n (a switch is a
+            // chain of them). As the port's classTableMake.
+            [src appendFormat:@"static Object* _xtc_cf_%u(i32 k)\n{\nif (k < (i32)0 || k >= (i32)%lu)\n    return (Object*)0;\n", h,
+                              (unsigned long)n];
+            XTClassTableMake(src, names, 0, n);
+            [src appendString:@"}\n"];
             }
         NSMutableString* body = [NSMutableString stringWithString:@"{\n"];
         if (n)
             {
-            [body appendFormat:@"i32 k = _xtc_class_find(name, _xtc_cn_%u, _xtc_cb_%u, (u32)%lu);\n", h, h, (unsigned long)(size - 1)];
-            [body appendFormat:@"if (k >= (i32)0)\n    {\n    callback f Object*(void) = _xtc_cm_%u[k];\n    if (f)\n        return f();\n    }\n", h];
+            [body appendFormat:@"i32 k = _xtc_class_at(name, _xtc_cnb_%u, _xtc_co_%u, _xtc_cb_%u, (u32)%lu);\n", h, h, h,
+                               (unsigned long)(size - 1)];
+            [body appendFormat:@"if (k >= (i32)0)\n    return _xtc_cf_%u(k);\n", h];
             }
         if (imported.count)
             {

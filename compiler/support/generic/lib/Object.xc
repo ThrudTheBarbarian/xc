@@ -111,6 +111,40 @@ bool _xtc_class_is(String* name, u8* lit)
     return a[i] == lit[i];
     }
 
+// The index of `name` in a generated module's class hash table: `blob` the
+// class names, each ended by a 0, `offs` where each begins in it, in index
+// order; `buckets` the open-addressed slots (0 empty, else index + 1) of the
+// power-of-two size one more than `mask`. -1 when the name is not one of the
+// module's own classes. The hash is FNV-1a over the name's bytes, as the
+// compilers compute it to place the buckets. The table holds no pointer, so it
+// is static data a module needs no load-time constructor for.
+i32 _xtc_class_at(String* name, u8* blob, u32* offs, u32* buckets, u32 mask)
+    {
+    u8* s = name.cString();
+    u32 h = (u32)2166136261;
+    i32 i = (i32)0;
+    while (s[i] != (u8)0)
+        {
+        h = (h ^ (u32)s[i]) * (u32)16777619;
+        i = i + (i32)1;
+        }
+    u32 b = h & mask;
+    while (buckets[b] != (u32)0)
+        {
+        u32 k = buckets[b] - (u32)1;
+        u8* q = blob + offs[k];
+        i32 j = (i32)0;
+        while (s[j] != (u8)0 && s[j] == q[j])
+            j = j + (i32)1;
+        if (s[j] == q[j])
+            return (i32)k;
+        b = (b + (u32)1) & mask;
+        }
+    return (i32)-1;
+    }
+
+// As _xtc_class_at, with the names as an array of pointers: the tables of an
+// earlier compiler, whose objects still link.
 // The index of `name` in a generated module's class hash table: `names` the
 // class names in index order, `buckets` the open-addressed slots (0 empty,
 // else index + 1) of the power-of-two size one more than `mask`. -1 when the

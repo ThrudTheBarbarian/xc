@@ -3474,26 +3474,66 @@ static String* classTableBuckets(Array* names, u32 size)
     return bl;
     }
 
+// The statements returning a new instance of class k, k in [lo, hi): a
+// binary search of k over the names. As the reference's XTClassTableMake.
+static void classTableMake(String* src, Array* names, u32 lo, u32 hi)
+    {
+    if (hi - lo == (u32)1)
+        {
+        src.appendCString("return (Object*)new ");
+        src.append((String*)names.get(lo));
+        src.appendCString("();\n");
+        return;
+        }
+    u32 mid = (lo + hi) / (u32)2;
+    src.appendFormat("if (k < (i32)%lu)\n{\n", (i32)mid);
+    classTableMake(src, names, lo, mid);
+    src.appendCString("}\n");
+    classTableMake(src, names, mid, hi);
+    }
+
 // The static arrays of a class hash table: the names, the buckets, a factory
 // per class, and the callbacks that run them (#2148).
 static void classTableDefs(String* src, String* hs, Array* names, u32 size)
     {
     u32 n = names.count();
-    String* nl = String.withCString("");
+    // The names as one run of bytes, each ended by a 0, and each one's offset
+    // in it: integers alone, so the table is static data with no relocation
+    // and no load-time constructor fills it. As the reference.
+    String* nb = String.withCString("");
+    String* no = String.withCString("");
+    u32 at = (u32)0;
     for (u32 i = (u32)0; i < n; i = i + (u32)1)
         {
         if (i > (u32)0)
-            nl.appendCString(", ");
-        nl.appendCString("\"");
-        nl.append((String*)names.get(i));
-        nl.appendCString("\"");
+            no.appendCString(", ");
+        no.appendFormat("%lu", (i32)at);
+        String* nm = (String*)names.get(i);
+        for (u32 j = (u32)0; j < nm.byteLength(); j = j + (u32)1)
+            {
+            if (at > (u32)0)
+                nb.appendCString(", ");
+            nb.appendFormat("%u", (u32)nm.byteAt(j));
+            at = at + (u32)1;
+            }
+        if (at > (u32)0)
+            nb.appendCString(", ");
+        nb.appendCString("0");
+        at = at + (u32)1;
         }
-    src.appendCString("static u8* _xtc_cn_");
+    src.appendCString("static u8 _xtc_cnb_");
+    src.append(hs);
+    src.appendCString("[");
+    src.appendFormat("%lu", (i32)at);
+    src.appendCString("] = { ");
+    src.append(nb);
+    src.appendCString(" };\n");
+    src.appendCString("static u32 _xtc_co_");
     src.append(hs);
     src.appendCString("[");
     src.appendFormat("%lu", (i32)n);
     src.appendCString("] = { ");
-    src.append(nl);
+    src.append(no);
     src.appendCString(" };\n");
     String* bl = classTableBuckets(names, size);
     src.appendCString("static u32 _xtc_cb_");
@@ -3503,30 +3543,16 @@ static void classTableDefs(String* src, String* hs, Array* names, u32 size)
     src.appendCString("] = { ");
     src.append(bl);
     src.appendCString(" };\n");
-    for (u32 i = (u32)0; i < n; i = i + (u32)1)
-        {
-        String* cn = (String*)names.get(i);
-        src.appendCString("static Object* _xtc_cf_");
-        src.append(cn);
-        src.appendCString("(void)\n{\nreturn (Object*)new ");
-        src.append(cn);
-        src.appendCString("();\n}\n");
-        }
-    String* fl = String.withCString("");
-    for (u32 i = (u32)0; i < n; i = i + (u32)1)
-        {
-        if (i > (u32)0)
-            fl.appendCString(", ");
-        fl.appendCString("&_xtc_cf_");
-        fl.append((String*)names.get(i));
-        }
-    src.appendCString("static callback _xtc_cm_");
+    // A new instance of class k, by its index: a function rather than a
+    // table of function pointers, for the same reason. A binary search of k,
+    // so a hit takes log2(n) tests, not n. As the reference.
+    src.appendCString("static Object* _xtc_cf_");
     src.append(hs);
-    src.appendCString("[");
+    src.appendCString("(i32 k)\n{\nif (k < (i32)0 || k >= (i32)");
     src.appendFormat("%lu", (i32)n);
-    src.appendCString("] Object*(void) = { ");
-    src.append(fl);
-    src.appendCString(" };\n");
+    src.appendCString(")\n    return (Object*)0;\n");
+    classTableMake(src, names, (u32)0, n);
+    src.appendCString("}\n");
     }
 
 // The body of a class table function: the hash lookup, then each imported
@@ -3535,15 +3561,17 @@ static void classTableBody(String* body, String* hs, u32 n, u32 size, Array* imp
     {
     if (n > (u32)0)
         {
-        body.appendCString("i32 k = _xtc_class_find(name, _xtc_cn_");
+        body.appendCString("i32 k = _xtc_class_at(name, _xtc_cnb_");
+        body.append(hs);
+        body.appendCString(", _xtc_co_");
         body.append(hs);
         body.appendCString(", _xtc_cb_");
         body.append(hs);
         body.appendCString(", (u32)");
         body.appendFormat("%lu", (i32)(size - (u32)1));
-        body.appendCString(");\nif (k >= (i32)0)\n    {\n    callback f Object*(void) = _xtc_cm_");
+        body.appendCString(");\nif (k >= (i32)0)\n    return _xtc_cf_");
         body.append(hs);
-        body.appendCString("[k];\n    if (f)\n        return f();\n    }\n");
+        body.appendCString("(k);\n");
         }
     if (imported.count() > (u32)0)
         {

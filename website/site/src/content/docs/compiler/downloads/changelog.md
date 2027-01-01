@@ -22,6 +22,16 @@ Everything since 1.1.
 
 ### Changed
 
+- **No module needs a load-time constructor for its class names.** The
+  table `Object.newInstanceOfClass` looks a name up in (#2148) held the names
+  as an array of string pointers and the classes' factories as an array of
+  function pointers, which every module filled when it loaded. It now holds
+  the names as one run of bytes with their offsets, and makes an instance
+  through one function that finds the class by a binary search of its
+  index: static data with no relocation, so a module starts without running
+  anything, and a lookup that finds a class takes the same time at 16 classes
+  as at 256.
+
 - **`Object.newInstanceOfClass(name)` finds a class through a hash table**
   (#2148) instead of comparing the name with every class on each call, so the
   time per call does not grow with the number of classes. Each module's table
