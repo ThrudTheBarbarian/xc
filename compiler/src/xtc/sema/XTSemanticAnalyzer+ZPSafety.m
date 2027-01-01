@@ -3367,7 +3367,14 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
                                 ownerClassOut:&setterOwnerProbe]
                     : nil;
             (void)setterOwnerProbe;
-            if (setterProbe)
+            // A getter alone (a field with a same-named method and no setter)
+            // still reads the old value through the getter: `c.x += 1` is
+            // `c.x = c.x + 1` with the getter on the read side and the field
+            // on the write side (#2208).
+            XTMethodDeclNode* getterProbe = nil;
+            if (cls && !setterProbe)
+                getterProbe = [self zeroArgMethodNamed:ma.memberName inClass:cls ownerClassOut:NULL];
+            if (setterProbe || getterProbe)
                 {
                 XTBinaryOp binOp = XTBinaryOpAdd;
                 BOOL mapped = YES;

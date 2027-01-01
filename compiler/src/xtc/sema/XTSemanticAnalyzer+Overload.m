@@ -5215,21 +5215,41 @@ static NSInteger XTFmtWrapperIndex(BOOL isVarArgs, NSArray<XTParamNode*>* params
         // don't qualify.
         if (cls)
             {
-            NSString* ownerCls = nil;
-            XTMethodDeclNode* getter =
-                [self zeroArgMethodNamed:node.memberName
-                                 inClass:cls
-                           ownerClassOut:&ownerCls];
-            if (getter)
+            // The last step of an assignment target is written, not read: if
+            // it names an ivar, that field is written and a same-named getter
+            // is not called (#2208). Earlier steps keep their getter, and so
+            // does a property with no ivar behind it.
+            BOOL writeTargetHasIvar = NO;
+            if (node == self.operatorIndexTarget)
                 {
-                // A getter the reader may not call is an access error, never
-                // a fall back to the field (#943).
-                [self checkAccess:getter owner:self.classesByName[ownerCls] at:node.location];
-                node.resolvedGetterMethod = getter;
-                node.resolvedGetterClass = ownerCls;
-                node.resolvedType = getter.returnTypes.firstObject
-                                        ?: [XTType voidType];
-                return;
+                for (XTClassDeclNode* c = cls; c != nil && !writeTargetHasIvar; c = c.parentClass)
+                    {
+                    for (XTVariableDeclNode* ivar in c.ivars)
+                        if ([ivar.varName isEqualToString:node.memberName])
+                            {
+                            writeTargetHasIvar = YES;
+                            break;
+                            }
+                    }
+                }
+            if (!writeTargetHasIvar)
+                {
+                NSString* ownerCls = nil;
+                XTMethodDeclNode* getter =
+                    [self zeroArgMethodNamed:node.memberName
+                                     inClass:cls
+                               ownerClassOut:&ownerCls];
+                if (getter)
+                    {
+                    // A getter the reader may not call is an access error, never
+                    // a fall back to the field (#943).
+                    [self checkAccess:getter owner:self.classesByName[ownerCls] at:node.location];
+                    node.resolvedGetterMethod = getter;
+                    node.resolvedGetterClass = ownerCls;
+                    node.resolvedType = getter.returnTypes.firstObject
+                                            ?: [XTType voidType];
+                    return;
+                    }
                 }
             }
         // PR2: inherited ivars are reachable through a pointer/instance

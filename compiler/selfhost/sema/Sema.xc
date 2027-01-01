@@ -4503,15 +4503,20 @@ class Sema
                     if (n.op() != 0 && n.op().byteLength() > (u32)1 && !_isOp(n.op(), "=="))
                         {
                         String* bop = n.op().substringBytes((u32)0, n.op().byteLength() - (u32)1);
+                        Node* g = propertyGetter(lv);
+                        String* gsym = g != 0 ? g.sym() : (String*)0;
+                        String* gcls = _getterOwner;
+                        String* gty = g != 0 ? firstReturn(g.op()) : (String*)0;
                         Node* read = Node.withName((u16)nkMember, lv.name());
                         read.add(lv.kid((u32)0));
-                        read.setTy(lv.ty());
-                        read.setGetter(getterSymbolFor(lv), getterClassFor(lv));
+                        read.setTy(gty != 0 ? gty : lv.ty());
+                        read.setGetter(gsym, gcls);
                         Node* bin = Node.with((u16)nkBinary);
                         bin.setOp(bop);
                         bin.add(read);
                         bin.add(n.kid((u32)1));
-                        bin.setTy(lv.ty());
+                        String* bty = Types.widen(read.ty(), n.kid((u32)1).ty());
+                        bin.setTy(bty != 0 ? bty : lv.ty());
                         n.setKid((u32)1, bin);
                         n.setOp(String.withCString("="));
                         }
@@ -4529,6 +4534,40 @@ class Sema
             // `n = nil` into anything but a pointer.
             checkNil(n.kid((u32)1), n.kid((u32)0).ty());
             checkPackFlow(n.kid((u32)1), n.kid((u32)0).ty(), !_isOp(n.op(), "="));
+            // A getter alone (a field with a same-named method and no setter)
+            // still reads the old value through the getter: `c.x += 1` is
+            // `c.x = c.x + 1` with the getter on the read side and the field
+            // on the write side (#2208).
+            Node* glv = n.kid((u32)0);
+            if (n.op() != 0 && n.op().byteLength() > (u32)1 && !_isOp(n.op(), "==")
+                && glv.kind() == (u16)nkMember)
+                {
+                Node* g = propertyGetter(glv);
+                if (g != 0)
+                    {
+                    String* gsym = g.sym();
+                    String* gcls = _getterOwner;
+                    String* gty = firstReturn(g.op());
+                    if (gty == 0)
+                        gty = glv.ty();
+                    Node* gowner = gcls != 0 ? (Node*)_classes.get((Hashable*)gcls) : (Node*)0;
+                    if (gowner != 0)
+                        checkAccess(g, gowner, glv);
+                    glv.setGetter((String*)0, (String*)0);
+                    Node* read = Node.withName((u16)nkMember, glv.name());
+                    read.add(glv.kid((u32)0));
+                    read.setTy(gty);
+                    read.setGetter(gsym, gcls);
+                    Node* bin = Node.with((u16)nkBinary);
+                    bin.setOp(n.op().substringBytes((u32)0, n.op().byteLength() - (u32)1));
+                    bin.add(read);
+                    bin.add(n.kid((u32)1));
+                    String* bty = Types.widen(gty, n.kid((u32)1).ty());
+                    bin.setTy(bty != 0 ? bty : gty);
+                    n.setKid((u32)1, bin);
+                    n.setOp(String.withCString("="));
+                    }
+                }
             // An index operator's set form: the assignment is the call it
             // becomes.
             if (resolveOpAssign(n))
@@ -8936,24 +8975,37 @@ class Sema
         Node* cls = (Node*)_classes.get((Hashable*)owner);
         if (cls != 0)
             {
+            // The last step of an assignment target is written, not read: if
+            // it names an ivar, that field is written and a same-named getter
+            // is not called (#2208). Earlier steps keep their getter, and so
+            // does a property with no ivar behind it.
+            bool writeTargetHasIvar = false;
+            if (n == _opIndexTarget)
+                {
+                if (fieldTypeUpChain(cls, n.name()) != 0)
+                    writeTargetHasIvar = true;
+                }
             // A zero-argument METHOD of the member's name wins over an ivar of
             // that name: `GetOnly` declares both `u8 n` and `u8 n()`, and
             // reading `g.n` calls the getter. The ivar is what the getter
             // reads, not what the reader sees.
-            for (Node* c2 = cls; c2 != 0; c2 = parentOf(c2))
+            if (!writeTargetHasIvar)
                 {
-                Node* getter = zeroArgMethodNamed(c2, n.name());
-                if (getter != 0)
+                for (Node* c2 = cls; c2 != 0; c2 = parentOf(c2))
                     {
-                    // A getter the reader may not call is an access error,
-                    // never a fall back to the field (#943). Not on the
-                    // target of an assignment, which is written, not read
-                    // (the reference makes no getter of a left side).
-                    if (n != _opIndexTarget)
-                        checkAccess(getter, c2, n);
-                    n.setTy(firstReturn(getter.op()));
-                    n.setGetter(getter.sym(), c2.name());
-                    return;
+                    Node* getter = zeroArgMethodNamed(c2, n.name());
+                    if (getter != 0)
+                        {
+                        // A getter the reader may not call is an access error,
+                        // never a fall back to the field (#943). Not on the
+                        // target of an assignment, which is written, not read
+                        // (the reference makes no getter of a left side).
+                        if (n != _opIndexTarget)
+                            checkAccess(getter, c2, n);
+                        n.setTy(firstReturn(getter.op()));
+                        n.setGetter(getter.sym(), c2.name());
+                        return;
+                        }
                     }
                 }
             // Otherwise an ivar, inherited ones included.
