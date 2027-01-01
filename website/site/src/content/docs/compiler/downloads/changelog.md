@@ -361,14 +361,22 @@ Everything since 1.1.
   and a network protocol/1 plugin is still refused on platforms without a
   runner (iOS and the others). See
   [Plugin](/compiler/api/plugin/#by-protocol-plugins).
+- **`IPC` in an iOS app extension** (#1792). A worker can be the app's app
+  extension: `xcc -A ios --emit-app --app-extension <name>=<worker>` puts it
+  in `PlugIns/<worker>.appex/` as a sealed, signed extension, and `serve` in
+  that process listens on a Unix-domain socket in the app group's container.
+  A client connects with the worker's name as everywhere; each side is
+  checked from the peer's audit token (its app group by default). iOS starts
+  no worker on demand, so a connect with none running fails `notInstalled`;
+  `IPC.install` succeeds when the app carries the extension. See
+  [IPC](/compiler/api/ipc/#a-worker-in-an-app-extension-on-ios).
 - **`IPC` on iOS in-process** (#1792). The worker is the same code linked
   into the program and serves in the same process: `serve`, `connect`, the
   proxy and its calls work as on the other platforms, through the whole
   encode, decode and dispatch path, and `IPC.status` is `running` for a name
-  the program serves. `IPC.install` and `IPC.uninstall` throw
-  `notInstalled`, since there is nothing to install on iOS; an
-  app-extension transport comes later. `SharedBuffer` on iOS uses `mmap`,
-  not Mach memory calls. See [IPC](/compiler/api/ipc/).
+  the program serves. `SharedBuffer` on iOS uses `mmap`, not Mach memory
+  calls; one sent to an app extension is a POSIX shared memory descriptor.
+  See [IPC](/compiler/api/ipc/).
 - **`IPC` on Android over Binder** (#1792). A worker is another app's bound
   `<service>`: an APK built with `--ipc-service <package>` (its own package)
   carries a signature-protected `org.compile_xc.XcIPCService` and the fixed

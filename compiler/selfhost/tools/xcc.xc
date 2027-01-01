@@ -160,6 +160,7 @@ class CapOptions
     Array*  _plistMerges;   // --plist-merge <file>, repeatable (#1182)
     Array*  _appServices;   // --app-service <name>=<worker>, repeatable (#1792)
     Array*  _appDaemons;    // --app-daemon <name>=<worker>, repeatable (#1792)
+    Array*  _appExtensions; // --app-extension <name>=<worker>, repeatable (#1792, iOS)
     String* _provProfile;   // --provisioning-profile <file> (#1185)
     String* _bundleId;      // --bundle-id <id> (#1182)
     String* _withDex;      // --with-dex <path>
@@ -196,6 +197,7 @@ class CapOptions
         _plistMerges = new Array();
         _appServices = new Array();
         _appDaemons = new Array();
+        _appExtensions = new Array();
         _provProfile = (String*)0;
         _bundleId = (String*)0;
         _withDex = (String*)0;
@@ -231,6 +233,7 @@ class CapOptions
     Array* plistMerges(void) { return _plistMerges; }
     Array* appServices(void) { return _appServices; }
     Array* appDaemons(void) { return _appDaemons; }
+    Array* appExtensions(void) { return _appExtensions; }
     String* provisioningProfile(void) { return _provProfile; }
     void setProvisioningProfile(String* p) { _provProfile = p; }
     String* bundleId(void)  { return _bundleId; }
@@ -6889,6 +6892,36 @@ String* appServicePlist(String* svc, String* worker, String* bundleId)
     return t;
 }
 
+// The Info.plist of an --app-extension bundle: the extension's identity (the
+// app's bundle identifier and the worker's name), the worker as its
+// executable, the service the worker serves (XCIPCServiceName), and the
+// NSExtension declaration.
+String* appExtensionPlist(String* svc, String* worker, String* bundleId, bool sim)
+{
+    String* t = String.withCString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n"
+        "\t<key>CFBundleExecutable</key>\n\t<string>");
+    t.append(worker);
+    t.appendCString("</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>");
+    t.appendFormat("%s.%s", bundleId.cString(), worker.cString());
+    t.appendCString("</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n"
+        "\t<key>CFBundleName</key>\n\t<string>");
+    t.append(worker);
+    t.appendCString("</string>\n\t<key>CFBundlePackageType</key>\n\t<string>XPC!</string>\n"
+        "\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n"
+        "\t<key>CFBundleVersion</key>\n\t<string>1</string>\n"
+        "\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>");
+    t.appendCString(sim ? "iPhoneSimulator" : "iPhoneOS");
+    t.appendCString("</string>\n\t</array>\n\t<key>MinimumOSVersion</key>\n\t<string>15.0</string>\n"
+        "\t<key>NSExtension</key>\n\t<dict>\n\t\t<key>NSExtensionPointIdentifier</key>\n"
+        "\t\t<string>com.apple.ui-services</string>\n\t</dict>\n"
+        "\t<key>XCIPCServiceName</key>\n\t<string>");
+    t.append(svc);
+    t.appendCString("</string>\n</dict>\n</plist>\n");
+    return t;
+}
+
 // The bundle -o names: the path itself when it ends in .app, else with .app
 // added.
 String* appBundlePath(String* out)
@@ -7138,6 +7171,72 @@ void emitAppBundle(DriverOptions* d, String* exePath)
             svcTexts.add((Object*)appServicePlist(svc, base, bundleId));
         }
     }
+    // The app extensions (--app-extension, iOS): each worker goes in
+    // PlugIns/<worker>.appex/ as the extension's executable, with its own
+    // Info.plist naming the service it serves (XCIPCServiceName), sealed as
+    // its own bundle and signed over that seal, ad hoc unless --sign. The
+    // app's seal then lists the extension's files as the app's own.
+    Array* extSvcs = new Array();       // String@: the service names
+    Array* extBases = new Array();      // String@: the workers' names
+    Array* extDirs = new Array();       // String@: PlugIns/<worker>.appex
+    Array* extNames = new Array();      // String@: a file under the app
+    Array* extContents = new Array();   // Data@
+    for (u32 k = (u32)0; k < d.caps().appExtensions().count(); k = k + (u32)1) {
+        String* spec = (String*)d.caps().appExtensions().get(k);
+        u32 eq = spec.indexOfByte((u8)'=');
+        String* svc = eq == String.notFound() ? (String*)0 : spec.substringBytes((u32)0, eq);
+        String* worker = eq == String.notFound() ? (String*)0 : spec.substringFromByte(eq + (u32)1);
+        if (svc == (String*)0 || !appServiceName(svc) || worker.byteLength() == (u32)0) {
+            Stdio.printf("xcc: error: --app-extension takes <name>=<worker>, the name letters, digits, '.', '-' and '_': '%s'\n", spec.cString());
+            driverExit((i32)1); return;
+        }
+        for (u32 q = (u32)0; q < extSvcs.count(); q = q + (u32)1)
+            if (((String*)extSvcs.get(q)).equals(svc)) {
+                Stdio.printf("xcc: error: --app-extension: the extension '%s' is named twice\n", svc.cString());
+                driverExit((i32)1); return;
+            }
+        extSvcs.add((Object*)svc);
+        String* base = worker.lastPathComponent();
+        if (!appServiceName(base)) {
+            Stdio.printf("xcc: error: --app-extension: the worker '%s' has a name an app extension cannot take (letters, digits, '.', '-' and '_')\n", base.cString());
+            driverExit((i32)1); return;
+        }
+        if (base.equals(name)) {
+            Stdio.printf("xcc: error: --app-extension: the worker '%s' has the app's own executable's name\n", base.cString());
+            driverExit((i32)1); return;
+        }
+        for (u32 q = (u32)0; q < extBases.count(); q = q + (u32)1)
+            if (((String*)extBases.get(q)).equals(base)) {
+                Stdio.printf("xcc: error: --app-extension: the worker '%s' is named twice\n", base.cString());
+                driverExit((i32)1); return;
+            }
+        Data* wd = Files.readData(worker);
+        if (wd == (Data*)0) { Stdio.printf("xcc: error: --app-extension: cannot read '%s'\n", worker.cString()); driverExit((i32)1); return; }
+        Data* wimg = Bytes.fromData(wd);
+        if (CodeSign.cdhashOf(wimg) == (Data*)0) {
+            Stdio.printf("xcc: error: --app-extension: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", worker.cString());
+            driverExit((i32)1); return;
+        }
+        Data* wmoved = bundleOwnRpaths(ownRoots, wimg, absoluteDir(worker.deletingLastPathComponent()),
+                                       String.withCString("@loader_path/../../Frameworks"), libNames, libPaths);
+        if (gBundleRpathWhy != (String*)0) { Stdio.printf("xcc: error: --app-extension: %s\n", gBundleRpathWhy.cString()); driverExit((i32)1); return; }
+        if (wmoved != (Data*)0) wimg = wmoved;
+        String* dir = String.withFormat("PlugIns/%s.appex", base.cString());
+        String* extId = String.withFormat("%s.%s", bundleId.cString(), base.cString());
+        String* ptext = appExtensionPlist(svc, base, bundleId, isIosSim(d));
+        Data* pbytes = Bytes.fromString(ptext);
+        Array* en = new Array(); Array* ec = new Array();
+        en.add((Object*)String.withCString("Info.plist")); ec.add((Object*)pbytes);
+        String* ecr = CodeRes.buildNested(en, ec, false, new Array(), new Array(), new Array());
+        CodeSign* wcs = new CodeSign();
+        wimg = wcs.resign(wimg, extId, id, ent, pbytes, Bytes.fromString(ecr), String.withCString("20260101000000Z"));
+        if (wimg == (Data*)0) { Stdio.printf("xcc: error: --sign: %s: %s\n", worker.cString(), wcs.why().cString()); driverExit((i32)1); return; }
+        extBases.add((Object*)base);
+        extDirs.add((Object*)dir);
+        extNames.add((Object*)String.withFormat("%s/%s", dir.cString(), base.cString())); extContents.add((Object*)wimg);
+        extNames.add((Object*)String.withFormat("%s/Info.plist", dir.cString())); extContents.add((Object*)pbytes);
+        extNames.add((Object*)String.withFormat("%s/_CodeSignature/CodeResources", dir.cString())); extContents.add((Object*)Bytes.fromString(ecr));
+    }
     // The libraries found above, and any of xcc's they load in turn, in
     // Frameworks/: their own run paths into the install become @loader_path,
     // and they are sealed as nested code, signed with the identity first.
@@ -7224,7 +7323,21 @@ void emitAppBundle(DriverOptions* d, String* exePath)
         }
         names.add((Object*)prel); contents.add((Object*)Bytes.fromString(ptext));
     }
-    if (d.signIdentity() != (String*)0 || svcNames.count() > (u32)0 || libNames.count() > (u32)0) {
+    for (u32 k = (u32)0; k < extDirs.count(); k = k + (u32)1) {
+        String* drel = (String*)extDirs.get(k);
+        Files.createDirectory(top.appendingPathComponent(String.withCString("PlugIns")));
+        Files.createDirectory(top.appendingPathComponent(drel));
+        Files.createDirectory(top.appendingPathComponent(drel).appendingPathComponent(String.withCString("_CodeSignature")));
+    }
+    for (u32 k = (u32)0; k < extNames.count(); k = k + (u32)1) {
+        String* erel = (String*)extNames.get(k);
+        String* eout = top.appendingPathComponent(erel);
+        if (!writeOutput(eout, Bytes.toData((Data*)extContents.get(k)))) { Stdio.printf("xcc: error: cannot write '%s'\n", eout.cString()); driverExit((i32)1); return; }
+        if (!erel.hasSuffix(String.withCString("/Info.plist")) && !erel.hasSuffix(String.withCString("/CodeResources")))
+            Files.setExecutable(eout);
+        names.add((Object*)erel); contents.add(extContents.get(k));
+    }
+    if (d.signIdentity() != (String*)0 || svcNames.count() > (u32)0 || libNames.count() > (u32)0 || extDirs.count() > (u32)0) {
         // Seal the bundle's other files, then sign the executable over them:
         // with the identity, or ad hoc for an app that carries services (the
         // system reads their plists only from a sealed app) or libraries (#1919,
@@ -10587,6 +10700,10 @@ void capabilityUsage(void)
     Stdio.printf("  --app-daemon <name>=<worker>\n");
     Stdio.printf("                             The same for a service of the whole machine, in\n");
     Stdio.printf("                             Contents/Library/LaunchDaemons/\n");
+    Stdio.printf("  --app-extension <name>=<worker>\n");
+    Stdio.printf("                             (iOS) Put the worker in PlugIns/<worker>.appex/\n");
+    Stdio.printf("                             as an app extension serving <name>; repeatable.\n");
+    Stdio.printf("                             The app is sealed with it, ad hoc unless --sign\n");
 }
 
 // The warning categories, which must AGREE with the reference's
@@ -11361,6 +11478,9 @@ bool parseCapabilityFlag(DriverOptions* d, u32* ip, u32 argc)
     if (a.equals(String.withCString("--app-daemon")) && hasVal) {
         c.appDaemons().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
+    if (a.equals(String.withCString("--app-extension")) && hasVal) {
+        c.appExtensions().add((Object*)Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
+    }
     if (a.equals(String.withCString("--bundle-id")) && hasVal) {
         c.setBundleId(Process.argument(i + (u32)1)); *ip = i + (u32)2; return true;
     }
@@ -11540,6 +11660,10 @@ void checkCapabilities(DriverOptions* d)
     }
     if ((c.appServices().count() > (u32)0 || c.appDaemons().count() > (u32)0) && (!d.emitApp() || isIos(d))) {
         Stdio.printf("xcc: error: --app-service and --app-daemon put a launchd service in a macOS app and need --emit-app for macOS\n");
+        driverExit((i32)1); return;
+    }
+    if (c.appExtensions().count() > (u32)0 && (!d.emitApp() || !isIos(d))) {
+        Stdio.printf("xcc: error: --app-extension puts a worker in an iOS app extension and needs --emit-app for -A ios or -A ios-sim\n");
         driverExit((i32)1); return;
     }
     if (c.bundleId() != (String*)0 && !d.emitApp() && !(isAndroid(d) && d.emitApk())) {

@@ -27,9 +27,10 @@ checked from the other's process, and installed so that its first client
 starts it. On Android a worker is another app's bound `<service>`, reached
 over Binder: an APK built with `--ipc-service` serves, and one built with
 `--ipc-peer` binds to it, with each side's signing certificate checked. On
-iOS a worker is the same code linked into the program: it serves in the
-process, over the same API, through the whole encode, decode and dispatch
-path; the app-extension transport comes later. On the web
+iOS a worker is the app's app extension, which the system starts for its
+extension point, [reached through a Unix-domain socket](#a-worker-in-an-app-extension-on-ios)
+in the app group's container; the same code linked into the program serves
+in-process there too, over the same API. On the web
 (wasm32) a worker can be its own program too, a Web Worker started by the
 page with the first call and reached through the page's broker, with each
 side's identity checked from its origin and its script's SHA-256. A
@@ -227,9 +228,8 @@ protocol Vault :version(1.0) :ipc
 - **Only `Data*` and `SharedBuffer*`.** `secret:` on any other type is
   refused where the protocol is compiled. Put a secret number or string in a
   `Data` first.
-- **In one process on every platform.** iOS has only the in-process
-  transport, so a `secret: SharedBuffer*` there moves with its lock as any
-  in-process buffer does.
+- **In one process on every platform.** A `secret: SharedBuffer*` handed
+  within the process moves with its lock as any in-process buffer does.
 
 ## A worker of its own on macOS
 
@@ -670,6 +670,83 @@ A requirement Android cannot check, such as `team` or `cdhash`, refuses the
 peer with the reason, never ignored. A client the worker refuses gets
 `authenticationFailed` ("the worker refused this program").
 
+## A worker in an app extension on iOS
+
+iOS runs no daemons, so a worker there is an app extension: an `.appex`
+inside the app's `PlugIns/`, which the system starts for its extension point.
+Build the app with `--app-extension <name>=<worker>`:
+
+```sh
+xcc -A ios --emit-app --bundle-id org.example.vault \
+    --app-extension org.example.vault=vaultd -o Vault.app vault.xc
+```
+
+`vaultd` is the worker program. xcc puts it in
+`Vault.app/PlugIns/vaultd.appex/` with an `Info.plist` naming the extension
+(`CFBundlePackageType` `XPC!`, `CFBundleIdentifier` `<app-id>.vaultd`,
+`XCIPCServiceName` the service it serves, and the `NSExtension`
+declaration), and seals and signs the extension as its own bundle, ad hoc
+unless `--sign`. The app is sealed with the extension's files included.
+
+The extension's executable is the worker's `main`. `serve(name)` listens when
+the running process is the appex whose `Info.plist` names `name` (or when
+`XC_IPC_SERVE` is set to it, for a test or another launcher); a program that
+is not that extension serves in its own process, as before. The worker
+listens at `xc-ipc/<name>.sock` in the container of the app group the process
+is entitled to (`com.apple.security.application-groups`, its first group):
+the directory made 0700, the socket 0600. `XC_IPC_DIR` names the directory
+instead. The sandbox lets only the app group's processes reach that
+container. A client connects with the worker's name:
+
+```c
+auto v = Vault.connect(String.withCString("org.example.vault"), nil);
+```
+
+- iOS starts no worker on demand: the system starts the extension for its
+  extension point, and a connect with no worker running fails with
+  `notInstalled`. A worker that exits or crashes fails calls in flight with
+  `interrupted`; the next call connects again.
+- Each message is one `IPCMessage`; a `SharedBuffer` travels as a POSIX
+  shared memory descriptor with the message (`SCM_RIGHTS`), mapped read-only
+  at the receiver, and a received buffer sent on is the same region. A
+  secret buffer's pages are locked at both ends and wiped when let go.
+- `IPC.install(a)` succeeds when the running app's `PlugIns/` carries the
+  extension serving `a.name` (it is installed with its app); otherwise it
+  throws `notInstalled`. `IPC.uninstall` throws `notInstalled`: an extension
+  is removed with its app. `IPC.status(name)` is `running` when a worker
+  answers on the socket (it connects and closes at once, so the worker's
+  `onClientGone` runs for it), else `notInstalled`.
+- `IPC.exitWhenIdle(seconds)` works as on Unix.
+
+The appex carries no Objective-C principal class: the extension's executable
+is the worker's own `main`, and an extension point that needs a principal
+class is not provided by xcc yet.
+
+### Identity on iOS
+
+Each side is checked from the audit token the kernel gives for the socket's
+peer (`LOCAL_PEERTOKEN`), through Security's `SecTask`: what the system's
+code signing says the peer is. The default both ways is the same app group.
+
+| Requirement | Met when |
+|---|---|
+| `entitlement(name)` | the peer's code signature carries the entitlement `name` (and not `false`) |
+| `signingIdentity(id)` | the peer's signing identifier is `id` |
+| `team(id)` | the peer's `com.apple.developer.team-identifier` entitlement is `id` |
+| `sameUser()` | the peer runs as this process's user |
+| `none()`, `and`, `or` | as everywhere |
+
+| Side | Default (`nil`) |
+|---|---|
+| the client, of the worker | the worker is entitled to this app's app group |
+| the worker, of its clients | the client is entitled to the same app group |
+
+A process with no app group (with `XC_IPC_DIR` set) falls back to `sameUser()`
+both ways. A requirement iOS cannot check, such as `cdhash`, `publisher`,
+`authenticode`, `executableHash`, `installedAt` or `signingCertificate`,
+refuses the peer with the reason, never ignored. A client a worker refuses
+gets `authenticationFailed` ("the worker refused this program").
+
 ## A worker on the web
 
 On wasm32 the worker runs as its own program too, a Web Worker started by
@@ -820,7 +897,7 @@ What one side requires of the other: `none()`, `sameUser()`, `team(id)`,
 `publisher(keyId)`, `sameOrigin()`, combined with
 `and` and `or`. `nil` means the platform's default ([macOS](#identity),
 [Linux](#identity-on-linux), [Android](#identity-on-android),
-[the web](#identity-on-the-web), Windows). The transports between processes
+[iOS](#identity-on-ios), [the web](#identity-on-the-web), Windows). The transports between processes
 check them; in one process both sides are the same program.
 
 `cdhash(hex)` is macOS's: exactly the code whose code directory hash is the 40
@@ -834,10 +911,12 @@ static void install(IPCService* a) throws
 static void uninstall(String* name) throws
 ```
 Install a worker, or remove it (macOS, Linux, Windows and
-[the web](#a-worker-on-the-web); on iOS there is nothing to install, an iOS
-program serves in its own process; on Android the worker is its APK's
-`<service>`, so installing one throws `notInstalled`; elsewhere they throw
-`notInstalled`).
+[the web](#a-worker-on-the-web); on iOS the worker is its app's
+[app extension](#a-worker-in-an-app-extension-on-ios), so `install` succeeds
+when the app's `PlugIns/` carries the extension serving the name and throws
+`notInstalled` otherwise, and `uninstall` throws `notInstalled`; on Android
+the worker is its APK's `<service>`, so installing one throws `notInstalled`;
+elsewhere they throw `notInstalled`).
 `IPCService.make(name, executable)` takes an absolute path to a signed
 executable (xcc signs what it links); in an app that carries the service's
 plist, the plist names the worker instead; on the web, the worker script's
@@ -868,9 +947,10 @@ On Linux, `running` and `installed` come from systemd's
 [user service](#a-worker-of-its-own-on-linux), and on Windows from the
 [record and the pipe](#a-worker-of-its-own-on-windows); on the web, from the worker the page's broker
 started and the record `IPC.install` made
-([the web](#a-worker-on-the-web)). On iOS and Android, and elsewhere than
-macOS, Linux, Windows and the web, only a name served in this process is
-`running`; everything else is
+([the web](#a-worker-on-the-web)); on iOS, from a worker that answers on the
+socket ([the app extension](#a-worker-in-an-app-extension-on-ios)). On
+Android, and elsewhere than macOS, Linux, Windows, iOS and the web, only a
+name served in this process is `running`; everything else is
 `notInstalled`. `openApprovalSettings()` returns false except on macOS.
 
 ### SharedBuffer

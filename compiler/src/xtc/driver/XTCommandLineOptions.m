@@ -50,6 +50,7 @@
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* appServices;
 @property(nonatomic, readwrite, nullable) NSString* appOutputPath;
 @property(nonatomic, readwrite, nullable) NSArray<NSString*>* appDaemons;
+@property(nonatomic, readwrite, nullable) NSArray<NSString*>* appExtensions;
 @property(nonatomic, readwrite, nullable) NSString* bundleId;
 @property(nonatomic, readwrite, nullable) NSString* provisioningProfile;
 @property(nonatomic, readwrite) NSArray<NSString*>* neededSonames;
@@ -1254,6 +1255,11 @@ static NSString* sExecutablePath = nil;
             NSString* m = [NSString stringWithUTF8String:argv[++i]];
             opts.appDaemons = [(opts.appDaemons ?: @[]) arrayByAddingObject:m];
             }
+        else if ([arg isEqualToString:@"--app-extension"] && i + 1 < argc)
+            {
+            NSString* m = [NSString stringWithUTF8String:argv[++i]];
+            opts.appExtensions = [(opts.appExtensions ?: @[]) arrayByAddingObject:m];
+            }
         else if ([arg isEqualToString:@"--provisioning-profile"] && i + 1 < argc)
             {
             opts.provisioningProfile = [NSString stringWithUTF8String:argv[++i]];
@@ -2191,6 +2197,11 @@ static NSString* sExecutablePath = nil;
             "  --app-daemon <name>=<worker>\n"
             "                             The same for a service of the whole machine, in\n"
             "                             Contents/Library/LaunchDaemons/.\n"
+            "  --app-extension <name>=<worker>\n"
+            "                             (--emit-app, iOS) Put the worker in\n"
+            "                             PlugIns/<worker>.appex/ as an app extension\n"
+            "                             serving <name>; repeatable. The app is sealed\n"
+            "                             with it, ad hoc unless --sign.\n"
             "  --emit-iface               Write the module INTERFACE (JSON: classes,\n"
             "                             members, vtable slots, and each class's\n"
             "                             `outlet` fields and `:action` methods) to\n"

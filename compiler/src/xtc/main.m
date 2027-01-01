@@ -1509,6 +1509,25 @@ static NSString *appServicePlist(NSString *svc, NSString *worker, NSString *bund
         bundleId, worker, svc, svc];
 }
 
+// The Info.plist of an --app-extension bundle: the extension's identity (the
+// app's bundle identifier and the worker's name), the worker as its
+// executable, the service the worker serves (XCIPCServiceName), and the
+// NSExtension declaration.
+static NSString *appExtensionPlist(NSString *svc, NSString *worker, NSString *bundleId, BOOL sim) {
+    return [NSString stringWithFormat:
+        @"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n<dict>\n\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n"
+        "\t<key>CFBundleExecutable</key>\n\t<string>%@</string>\n\t<key>CFBundleIdentifier</key>\n\t<string>%@.%@</string>\n"
+        "\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>%@</string>\n"
+        "\t<key>CFBundlePackageType</key>\n\t<string>XPC!</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n"
+        "\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>%@</string>\n"
+        "\t</array>\n\t<key>MinimumOSVersion</key>\n\t<string>15.0</string>\n\t<key>NSExtension</key>\n\t<dict>\n"
+        "\t\t<key>NSExtensionPointIdentifier</key>\n\t\t<string>com.apple.ui-services</string>\n\t</dict>\n"
+        "\t<key>XCIPCServiceName</key>\n\t<string>%@</string>\n</dict>\n</plist>\n",
+        worker, bundleId, worker, worker, sim ? @"iPhoneSimulator" : @"iPhoneOS", svc];
+}
+
 // Whether a 64-bit Mach-O carries a code signature with a CodeDirectory.
 static BOOL machOHasCodeDirectory(NSData *d) {
     const uint8_t *b = d.bytes;
@@ -1718,7 +1737,7 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
     NSMutableArray<NSNumber *> *nestedMoved = [NSMutableArray array];   // signed again even without an identity
     NSMutableArray<NSString *> *plistRels = [NSMutableArray array], *plistTexts = [NSMutableArray array];
     NSString *signTool = nil;
-    if (opts.signIdentityPath || opts.appServices.count || opts.appDaemons.count || exeMoved) {
+    if (opts.signIdentityPath || opts.appServices.count || opts.appDaemons.count || opts.appExtensions.count || exeMoved) {
         signTool = resolveSiblingTool(argv0, @"xcc-sign");
         if (!signTool) { fprintf(stderr, "xcc: error: --sign needs xcc-sign (not found)\n"); return 1; }
     }
@@ -1760,6 +1779,57 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             [plistRels addObject:[NSString stringWithFormat:@"Library/%@/%@.plist", daemon ? @"LaunchDaemons" : @"LaunchAgents", svc]];
             [plistTexts addObject:appServicePlist(svc, base, bundleId)];
         }
+    }
+    // The app extensions (--app-extension, iOS): each worker goes in
+    // PlugIns/<worker>.appex/ as the extension's executable, with its own
+    // Info.plist naming the service it serves (XCIPCServiceName); xcc-sign
+    // seals the extension as its own bundle and signs the worker over that
+    // seal, ad hoc unless --sign. The app's seal then lists the extension's
+    // files as the app's own.
+    NSMutableArray<NSString *> *extSvcs = [NSMutableArray array], *extBases = [NSMutableArray array];
+    NSMutableArray<NSString *> *extDirs = [NSMutableArray array], *extIds = [NSMutableArray array];
+    NSMutableArray<NSString *> *extPlists = [NSMutableArray array];
+    NSMutableArray<NSData *> *extWorkers = [NSMutableArray array];
+    for (NSString *spec in opts.appExtensions) {
+        NSRange eq = [spec rangeOfString:@"="];
+        NSString *svc = eq.location == NSNotFound ? nil : [spec substringToIndex:eq.location];
+        NSString *worker = eq.location == NSNotFound ? nil : [spec substringFromIndex:eq.location + 1];
+        if (!svc || !appServiceNameOK(svc) || worker.length == 0) {
+            fprintf(stderr, "xcc: error: --app-extension takes <name>=<worker>, the name letters, digits, '.', '-' and '_': '%s'\n", spec.UTF8String);
+            return 1;
+        }
+        if ([extSvcs containsObject:svc]) {
+            fprintf(stderr, "xcc: error: --app-extension: the extension '%s' is named twice\n", svc.UTF8String);
+            return 1;
+        }
+        [extSvcs addObject:svc];
+        NSString *base = worker.lastPathComponent;
+        if (!appServiceNameOK(base)) {
+            fprintf(stderr, "xcc: error: --app-extension: the worker '%s' has a name an app extension cannot take (letters, digits, '.', '-' and '_')\n", base.UTF8String);
+            return 1;
+        }
+        if ([base isEqualToString:name]) {
+            fprintf(stderr, "xcc: error: --app-extension: the worker '%s' has the app's own executable's name\n", base.UTF8String);
+            return 1;
+        }
+        if ([extBases containsObject:base]) {
+            fprintf(stderr, "xcc: error: --app-extension: the worker '%s' is named twice\n", base.UTF8String);
+            return 1;
+        }
+        NSData *wd = [NSData dataWithContentsOfFile:worker];
+        if (!wd) { fprintf(stderr, "xcc: error: --app-extension: cannot read '%s'\n", worker.UTF8String); return 1; }
+        if (!machOHasCodeDirectory(wd)) {
+            fprintf(stderr, "xcc: error: --app-extension: '%s' is not a signed Mach-O executable (xcc signs what it links)\n", worker.UTF8String);
+            return 1;
+        }
+        NSData *wmoved = bundleOwnRpaths(ownRoots, wd, absoluteDir(worker.stringByDeletingLastPathComponent),
+                                         @"@loader_path/../../Frameworks", libNames, libPaths, &why);
+        if (why) { fprintf(stderr, "xcc: error: --app-extension: %s\n", why.UTF8String); return 1; }
+        [extBases addObject:base];
+        [extDirs addObject:[NSString stringWithFormat:@"PlugIns/%@.appex", base]];
+        [extIds addObject:[NSString stringWithFormat:@"%@.%@", bundleId, base]];
+        [extPlists addObject:appExtensionPlist(svc, base, bundleId, sim)];
+        [extWorkers addObject:wmoved ?: wd];
     }
     // The libraries found above, and any of xcc's they load in turn, in
     // Frameworks/: their own run paths into the install become @loader_path;
@@ -1838,7 +1908,31 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
             return 1;
         }
     }
-    if (opts.signIdentityPath || svcNames.count || libNames.count) {
+    for (NSUInteger k = 0; k < extDirs.count; k++) {
+        NSString *ed = [top stringByAppendingPathComponent:extDirs[k]];
+        [fm createDirectoryAtPath:ed withIntermediateDirectories:YES attributes:nil error:NULL];
+        NSString *eexe = [ed stringByAppendingPathComponent:extBases[k]];
+        NSString *eplist = [ed stringByAppendingPathComponent:@"Info.plist"];
+        if (![extWorkers[k] writeToFile:eexe atomically:YES]
+            || ![extPlists[k] writeToFile:eplist atomically:YES encoding:NSUTF8StringEncoding error:NULL]) {
+            fprintf(stderr, "xcc: error: cannot write the bundle '%s'\n", app.UTF8String);
+            return 1;
+        }
+        [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:eexe error:NULL];
+        int rc = runChild(signTool, @[@"--seal-resources", ed, @"--resource", @"Info.plist"]);
+        if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+        NSMutableArray<NSString *> *eargs = [NSMutableArray array];
+        if (opts.signIdentityPath) [eargs addObjectsFromArray:@[@"--identity", opts.signIdentityPath]];
+        else [eargs addObject:@"--adhoc"];
+        [eargs addObjectsFromArray:@[@"--identifier", extIds[k], @"--info-plist", eplist,
+            @"--code-resources", [ed stringByAppendingPathComponent:@"_CodeSignature/CodeResources"], eexe]];
+        if (opts.signEntitlementsPath && opts.signIdentityPath)
+            [eargs insertObject:opts.signEntitlementsPath atIndex:2],
+            [eargs insertObject:@"--entitlements" atIndex:2];
+        rc = runChild(signTool, eargs);
+        if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
+    }
+    if (opts.signIdentityPath || svcNames.count || libNames.count || extDirs.count) {
         // Seal, then sign the executable over the seal: with the identity, or
         // ad hoc for an app that carries services (the system reads their
         // plists only from a sealed app) or libraries (#1919, nested code a
@@ -1849,6 +1943,11 @@ static int emitAppBundle(XTCommandLineOptions *opts, const char *argv0, NSString
         if (opts.provisioningProfile) [seal addObjectsFromArray:@[@"--resource", profName]];
         for (NSString *p in plistRels) [seal addObjectsFromArray:@[@"--resource", p]];
         for (NSString *n in nestedRels) [seal addObjectsFromArray:@[@"--nested", n]];
+        for (NSUInteger k = 0; k < extDirs.count; k++) {
+            [seal addObjectsFromArray:@[@"--resource", [NSString stringWithFormat:@"%@/%@", extDirs[k], extBases[k]],
+                @"--resource", [extDirs[k] stringByAppendingPathComponent:@"Info.plist"],
+                @"--resource", [extDirs[k] stringByAppendingPathComponent:@"_CodeSignature/CodeResources"]]];
+        }
         int rc = runChild(signTool, seal);
         if (rc != 0) { fprintf(stderr, "xcc: error: xcc-sign failed (rc=%d)\n", rc); return rc; }
         NSMutableArray<NSString *> *args = [NSMutableArray array];
@@ -6668,6 +6767,10 @@ int main(int argc, const char *argv[]) {
             }
             if ((opts.appServices.count || opts.appDaemons.count) && (!opts.emitApp || opts.applePlatform)) {
                 fprintf(stderr, "xcc: error: --app-service and --app-daemon put a launchd service in a macOS app and need --emit-app for macOS\n");
+                return 1;
+            }
+            if (opts.appExtensions.count && (!opts.emitApp || opts.applePlatform == nil)) {
+                fprintf(stderr, "xcc: error: --app-extension puts a worker in an iOS app extension and needs --emit-app for -A ios or -A ios-sim\n");
                 return 1;
             }
             if (opts.bundleId && !opts.emitApp && !(opts.androidTarget && opts.emitApk)) {

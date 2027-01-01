@@ -877,6 +877,14 @@ same "--app-service"        -q --emit-app --app-service org.example.s=svchelper 
 same "--app-daemon"         -q --emit-app --app-daemon org.example.d=svchelper -o @OUT@.app ret.xc
 same "--app-service (no --emit-app, refused)" -q --app-service org.example.s=svchelper -o @OUT@ ret.xc
 same "--app-service (no worker, refused)" -q --emit-app --app-service org.example.s -o @OUT@.app ret.xc
+# #1792: --app-extension puts a worker in an iOS app as an app extension.
+cover --app-extension
+"$REF" -q -A ios-sim -o extworker ret.xc > /dev/null 2>&1
+same "--app-extension" -q -A ios-sim --emit-app --app-extension org.example.e=extworker -o @OUT@.app ret.xc
+same "--app-extension (no --emit-app, refused)" -q -A ios-sim --app-extension org.example.e=extworker -o @OUT@ ret.xc
+same "--app-extension (macOS app, refused)" -q --emit-app --app-extension org.example.e=extworker -o @OUT@.app ret.xc
+same "--app-extension (no worker, refused)" -q -A ios-sim --emit-app --app-extension org.example.e -o @OUT@.app ret.xc
+same "--app-extension (worker not built, refused)" -q -A ios-sim --emit-app --app-extension org.example.e=noworker -o @OUT@.app ret.xc
 same "--uses-permission (app)" -q --emit-app --uses-permission CAMERA=Scans -o @OUT@.app ret.xc
 same "--uses-permission (app, no reason, refused)" -q --emit-app --uses-permission CAMERA -o @OUT@.app ret.xc
 same "--uses-permission (android, with a reason)" -q -A android --emit-apk --uses-permission CAMERA=Scans -o @OUT@.apk ret.xc

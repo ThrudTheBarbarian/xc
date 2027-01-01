@@ -163,14 +163,14 @@ i32 getsockname(i32 fd, u8* addr, u32* len);
 
 // Unix-domain stream sockets (Socket.connectUnix / listenUnix), descriptors
 // passed with SCM_RIGHTS (writeWithFds / readWithFds) and the peer's
-// credentials (peer): Linux and Android in one layout, macOS in the BSD one.
-// iovec is the same everywhere; msghdr and cmsghdr differ in their length
-// fields' widths.
+// credentials (peer): Linux and Android in one layout, macOS and iOS in the
+// BSD one. iovec is the same everywhere; msghdr and cmsghdr differ in their
+// length fields' widths.
 #if OS_windows
 #elif ARCH_x86_64 || OS_linux || OS_android
 #define _SOCKET_UNIX 1
 #define _SOCKET_UNIX_LINUX 1
-#elif OS_macos
+#elif OS_macos || OS_ios
 #define _SOCKET_UNIX 1
 #endif
 #if _SOCKET_UNIX
@@ -277,6 +277,7 @@ class SocketPeer
     u32 _uid;
     u32 _gid;
     i32 _pidfd;
+    Data* _token;       // Darwin: the peer's audit token (32 bytes), null where there is none
 
     void init(void)
         {
@@ -292,6 +293,9 @@ class SocketPeer
     u32 uid(void)  { return _uid; }
     // The peer's effective group ID.
     u32 gid(void)  { return _gid; }
+    // Darwin: the peer's audit token, as the kernel gave it (LOCAL_PEERTOKEN):
+    // the process the code-signing checks name. Null where there is none.
+    u8* auditToken(void) { return _token == (Data*)0 ? (u8*)0 : _token.bytes(); }
 
     // Linux: a pidfd for the peer's process, -1 where there is none (macOS,
     // or a kernel before Linux 5.3). From SO_PEERPIDFD on Linux 6.5 and
@@ -724,7 +728,7 @@ class Socket
 #if _SOCKET_UNIX
         if (fd < (i32)0)
             return (Socket*)0;
-#if OS_macos
+#if OS_macos || OS_ios
         i32 one = (i32)1;
         setsockopt(fd, (i32)0xFFFF, (i32)0x1022, (u8*)&one, (u32)4);      // SO_NOSIGPIPE
 #endif
@@ -1106,6 +1110,14 @@ class Socket
         u32 gid = (u32)0;
         if (getpeereid((i32)_fd, &uid, &gid) != (i32)0)
             return (SocketPeer*)0;
+#if OS_macos || OS_ios
+        // The peer's audit token (Darwin 18 and later): the process the
+        // system's code signing names as the one at the other end.
+        Data* tok = Data.withLength((u32)32);
+        u32 tl = (u32)32;
+        if (getsockopt((i32)_fd, (i32)0, (i32)6, tok.bytes(), &tl) == (i32)0 && tl == (u32)32)   // SOL_LOCAL, LOCAL_PEERTOKEN
+            r._token = tok;
+#endif
         r._pid = pid;
         r._uid = uid;
         r._gid = gid;

@@ -75,21 +75,22 @@
 #import "SharedBuffer.xc"
 
 // The platforms with a transport between processes: XPC on macOS
-// (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc), a named pipe on
-// Windows (IPCWin.xc), Binder on Android (IPCAndroid.xc), postMessage on
-// wasm32 (IPCWeb.xc).
+// (IPCXPC.xc), a Unix-domain socket on Linux (IPCUnix.xc) and in an iOS app
+// extension (IPCIos.xc), a named pipe on Windows (IPCWin.xc), Binder on
+// Android (IPCAndroid.xc), postMessage on wasm32 (IPCWeb.xc).
 #if OS_macos
 #elif OS_windows
 #define _IPC_WIN 1
 #elif OS_android
 #define _IPC_ANDROID 1
 #elif OS_ios
+#define _IPC_IOS 1
 #elif ARCH_wasm32
 #define _IPC_WEB 1
 #elif ARCH_x86_64 || OS_linux
 #define _IPC_UNIX 1
 #endif
-#if OS_macos || _IPC_UNIX || _IPC_WEB || _IPC_WIN
+#if OS_macos || _IPC_UNIX || _IPC_IOS || _IPC_WEB || _IPC_WIN
 #import "Process.xc"
 #import "MonotonicClock.xc"
 #endif
@@ -1374,11 +1375,12 @@ class IPCUnix;
 class IPCWin;
 class IPCAndroid;
 class IPCWeb;
+class IPCIos;
 class IPCIdle;
 
 // ── Serving and connecting ──────────────────────────────────────────────────
 
-#if OS_macos || _IPC_UNIX || _IPC_WEB || _IPC_WIN
+#if OS_macos || _IPC_UNIX || _IPC_IOS || _IPC_WEB || _IPC_WIN
 IPCIdle* _ipc_idle;
 
 // When a worker the system started exits for IPC.exitWhenIdle: no client
@@ -1489,6 +1491,8 @@ class IPC
         IPCXPC.serve(s, clients);
 #elif _IPC_UNIX
         IPCUnix.serve(s, clients);
+#elif _IPC_IOS
+        IPCIos.serve(s, clients);
 #elif _IPC_WEB
         IPCWeb.serve(s, clients);
 #elif _IPC_WIN
@@ -1504,7 +1508,7 @@ class IPC
     // program that serves only in its own process never exits for this.
     static void exitWhenIdle(u32 seconds)
         {
-#if OS_macos || _IPC_UNIX || _IPC_WEB || _IPC_WIN
+#if OS_macos || _IPC_UNIX || _IPC_IOS || _IPC_WEB || _IPC_WIN
         IPCIdle.shared().setLimit(seconds);
 #endif
         }
@@ -1573,6 +1577,8 @@ class IPC
             IPCXPC.connect(c, name, worker);
 #elif _IPC_UNIX
             IPCUnix.connect(c, name, worker);
+#elif _IPC_IOS
+            IPCIos.connect(c, name, worker);
 #elif _IPC_WEB
             IPCWeb.connect(c, name, worker);
 #elif _IPC_WIN
@@ -1601,8 +1607,10 @@ class IPC
         IPCError* e = IPCUnix.install(a);
         if (e != (IPCError*)0)
             throw e;
-#elif OS_ios
-        throw IPCError.withC(IPCError.notInstalled(), "IPC.install: an iOS program serves in its own process; there is nothing to install");
+#elif _IPC_IOS
+        IPCError* e = IPCIos.install(a);
+        if (e != (IPCError*)0)
+            throw e;
 #elif _IPC_ANDROID
         IPCAndroid.installError();
 #elif _IPC_WEB
@@ -1629,8 +1637,10 @@ class IPC
         IPCError* e = IPCUnix.uninstall(name);
         if (e != (IPCError*)0)
             throw e;
-#elif OS_ios
-        throw IPCError.withC(IPCError.notInstalled(), "IPC.uninstall: an iOS program serves in its own process; there is nothing to install");
+#elif _IPC_IOS
+        IPCError* e = IPCIos.uninstall(name);
+        if (e != (IPCError*)0)
+            throw e;
 #elif _IPC_ANDROID
         IPCAndroid.uninstallError();
 #elif _IPC_WEB
@@ -1656,6 +1666,8 @@ class IPC
         return IPCXPC.status(name);
 #elif _IPC_UNIX
         return IPCUnix.status(name);
+#elif _IPC_IOS
+        return IPCIos.status(name);
 #elif _IPC_WIN
         return IPCWin.status(name);
 #elif _IPC_ANDROID
@@ -1725,6 +1737,8 @@ class IPC
 #import "IPCXPC.xc"
 #elif _IPC_UNIX
 #import "IPCUnix.xc"
+#elif _IPC_IOS
+#import "IPCIos.xc"
 #elif _IPC_WEB
 #import "IPCWeb.xc"
 #elif _IPC_WIN

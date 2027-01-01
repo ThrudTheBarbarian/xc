@@ -122,7 +122,19 @@ i32 open(u8* path, i32 flags, ...);
 i32 read(i32 fd, u8* buf, i32 len);
 i32 close(i32 fd);
 #endif
-#if _SHB_MEMFD || _SHB_ASHMEM
+#if OS_ios
+#define _SHB_DARWIN_SHM 1
+// POSIX shared memory on iOS (IPCIos.xc): a buffer that travels to another
+// process is a shared memory object, its descriptor sent with SCM_RIGHTS.
+i32 fcntl(i32 fd, i32 cmd, ...);
+i32 shm_open(u8* name, i32 oflag, u32 mode);
+i32 shm_unlink(u8* name);
+i32 ftruncate(i32 fd, i64 length);
+i32 fstat(i32 fd, pointer buf);
+i32 close(i32 fd);
+i32 getpid(void);
+#endif
+#if _SHB_MEMFD || _SHB_ASHMEM || _SHB_DARWIN_SHM
 #define _SHB_FD 1
 #endif
 #endif
@@ -984,6 +996,124 @@ class SharedBuffer <SecureCodable>
         r._readOnly = true;
         r._sealed = true;       // protected read-only: nothing can write it, nothing to wipe
         r._fd1 = fd + (i32)1;
+        return r;
+        }
+#endif
+
+#if _SHB_DARWIN_SHM
+    // A POSIX shared-memory object of `size` bytes, close-on-exec, its name
+    // unlinked at once so it lives only as long as its descriptors do: -1
+    // when none can be made.
+    static u32 _shmCount;
+    static i32 _shm(u64 size)
+        {
+        for (u32 k = (u32)0; k < (u32)64; k = k + (u32)1)
+            {
+            SharedBuffer._shmCount = SharedBuffer._shmCount + (u32)1;
+            String* nm = String.withFormat("/xcipc.%d.%u", getpid(), SharedBuffer._shmCount);
+            i32 fd = shm_open(nm.cString(), (i32)(0x2 | 0x200 | 0x800), (u32)0x180);   // O_RDWR|O_CREAT|O_EXCL, 0600
+            if (fd < (i32)0)
+                continue;
+            shm_unlink(nm.cString());
+            fcntl(fd, (i32)2, (i32)1);                                              // F_SETFD, FD_CLOEXEC
+            if (ftruncate(fd, (i64)size) != (i32)0)
+                {
+                close(fd);
+                return (i32)-1;
+                }
+            return fd;
+            }
+        return (i32)-1;
+        }
+
+    // A shared object holding `len` bytes from `p`; -1 when none can be
+    // made. A secret copy has its pages locked while it is written.
+    static i32 _shmCopy(u8* p, u64 len, bool sec)
+        {
+        u64 size = len == (u64)0 ? (u64)0 : SharedBuffer._pages(len);
+        i32 fd = SharedBuffer._shm(size);
+        if (fd < (i32)0)
+            return (i32)-1;
+        if (size != (u64)0)
+            {
+            pointer m = mmap((pointer)0, size, (i32)3, (i32)1, fd, (i64)0);
+            if ((i64)m == (i64)0 - (i64)1)
+                {
+                close(fd);
+                return (i32)-1;
+                }
+            if (sec)
+                Memory.lockSecret(m, size);
+            memcpy(m, (pointer)p, len);
+            if (sec)
+                Memory.unlockSecret(m, size);
+            munmap(m, size);
+            }
+        return fd;
+        }
+
+    // For sending: a descriptor for a shared memory object holding this
+    // buffer's bytes, which the caller owns, and this buffer emptied. A
+    // buffer received from another process is passed on as it is (its own
+    // descriptor, mapped read-only here); any other is copied into a new
+    // object: Darwin has no seal that would stop a writable mapping the
+    // sender keeps, so the object is this process's own from the start.
+    // -1 when no object can be made.
+    i32 _takeFd(void)
+        {
+        if (_fd1 > (i32)0 && _bytes != (u8*)0)
+            {
+            i32 own = _fd1 - (i32)1;
+            _fd1 = (i32)0;
+            _empty();
+            return own;
+            }
+        i32 fd = SharedBuffer._shmCopy(_bytes, _bytes == (u8*)0 ? (u64)0 : _length, _secret);
+        _empty();
+        return fd;
+        }
+
+    // A received shared object (this process owns `fd`), mapped read-only:
+    // null, and the descriptor closed, when it cannot be mapped. The
+    // descriptor stays with the buffer, so sending it on passes the same
+    // object to the next process without a copy.
+    static SharedBuffer* _fromFd(i32 fd)
+        {
+        if (fd < (i32)0)
+            return (SharedBuffer*)0;
+        // A POSIX shared-memory descriptor does not answer lseek (ESPIPE):
+        // its size is the object's, from fstat (struct stat: st_size at
+        // byte 96 on Darwin arm64).
+        u8 sb[160];
+        for (u32 i = (u32)0; i < (u32)160; i++)
+            sb[i] = (u8)0;
+        if (fstat(fd, &sb[0]) != (i32)0)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        i64 sz = ((i64*)&sb[96])[0];
+        if (sz < (i64)0 || sz > (i64)$7FFFFFFF)
+            {
+            close(fd);
+            return (SharedBuffer*)0;
+            }
+        SharedBuffer* r = new SharedBuffer();
+        r._readOnly = true;
+        r._fd1 = fd + (i32)1;
+        if (sz > (i64)0)
+            {
+            pointer m = mmap((pointer)0, (u64)sz, (i32)1, (i32)1, fd, (i64)0);   // PROT_READ, MAP_SHARED
+            if ((i64)m == (i64)0 - (i64)1)
+                {
+                r._fd1 = (i32)0;
+                close(fd);
+                return (SharedBuffer*)0;
+                }
+            r._bytes = (u8*)m;
+            r._size = (u64)sz;
+            r._length = (u64)sz;
+            }
         return r;
         }
 #endif

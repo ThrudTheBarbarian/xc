@@ -117,6 +117,9 @@ NS_ASSUME_NONNULL_BEGIN
 // service of the user, or of the machine, put in a macOS app.
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* appServices;
 @property(nonatomic, readonly, nullable) NSArray<NSString*>* appDaemons;
+// --app-extension <name>=<worker>, repeatable (#1792): a worker put in an iOS
+// app as an app extension serving <name>.
+@property(nonatomic, readonly, nullable) NSArray<NSString*>* appExtensions;
 // --emit-app (#1884): the path -o named, once linkAppAt: has moved the link's
 // own output into the bundle being built beside it.
 @property(nonatomic, readonly, nullable) NSString* appOutputPath;
