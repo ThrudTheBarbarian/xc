@@ -692,11 +692,20 @@ accuracy forbids the driver to fuse a multiply into the add after it, but not
 division or square roots; a
 block whose goal is accuracy divides and takes square roots of `float`s there
 in integer arithmetic, correctly rounded, so its results are the CPU's.
-Apple GPUs flush subnormal `float`s (below about 1.2e-38) to zero in their
-arithmetic; the four deterministic routines handle subnormals as bit
-patterns, so they stay exact there too, while other float operations can
-still differ from the CPU's. Choose accuracy for a block that depends on NaN
-or infinity, or on exact float results.
+
+Some GPUs flush subnormal `float`s (non-zero values below about 1.2e-38) to
+zero, as values they read, make and pass on. Apple GPUs always do, whatever
+the maths mode, so a block whose goal is accuracy and that computes in
+`float` does not run on Metal: it runs on the CPU (with `XC_PAR_REPORT=1`
+the report says why). Through Vulkan, such a block asks the device to keep
+subnormals (`DenormPreserve`), which the NVIDIA driver does although it
+reports otherwise; NVIDIA's CUDA keeps them. The four deterministic
+routines handle subnormals as bit patterns on every GPU. A block that only
+copies `float`s, or converts integers to them, is not affected, and neither
+is one whose goal is speed, which accepts the GPU's own float arithmetic.
+
+Choose accuracy for a block that depends on NaN or infinity, or on exact
+float results.
 
 #### The order a reduction adds in, under accuracy
 
@@ -720,7 +729,9 @@ and however the range is split among them, so a block gives the same bits
 on 1 thread or 16. A GPU uses it too, with Metal, Vulkan, CUDA and WebGPU
 alike: each workgroup of 256 is one group of items (a GPU thread takes one
 item), and the groups' values are combined by the same tree, level by
-level, so a block gives the CPU's bits on a GPU as well. A run split across
+level, so a block gives the CPU's bits on a GPU as well. (A GPU that
+flushes float subnormals to zero, an Apple GPU among them, does not run
+such a block; see above.) A run split across
 devices as tiles keeps it too: each tile is whole groups of 256 from the
 range's start, and the groups' values are combined as one run's would be,
 on the CPU, Metal, Vulkan and CUDA, and on another machine's GPU: its

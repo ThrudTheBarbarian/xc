@@ -62,6 +62,7 @@ class SpvMod
     Map* cache;
     bool usesInt64;
     bool usesFloat64;
+    bool usesFloat32;
     bool uses8BitStorage;  // a byte array is a buffer of 8-bit integers
     bool denorm;           // an accuracy block: keep float subnormals (#2107)
     u32 glsl;          // the GLSL.std.450 import, 0 until used
@@ -76,6 +77,7 @@ class SpvMod
         cache = new Map();
         usesInt64 = false;
         usesFloat64 = false;
+        usesFloat32 = false;
         uses8BitStorage = false;
         denorm = false;
         glsl = (u32)0;
@@ -151,6 +153,8 @@ class SpvMod
         {
         if (w == (u32)64)
             usesFloat64 = true;
+        if (w == (u32)32)
+            usesFloat32 = true;
         String* k = String.withCString("f");
         k.append(String.withU32(w));
         return cached(k, (u32)SPV_TYPEFLOAT, spvW((u32)1, w, (u32)0, (u32)0, (u32)0, (u32)0, (u32)0), true);

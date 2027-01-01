@@ -31,6 +31,17 @@ Everything since 1.1.
   index: static data with no relocation, so a module starts without running
   anything, and a lookup that finds a class takes the same time at 16 classes
   as at 256.
+- **A `par` block whose goal is accuracy and that computes in `float` no
+  longer runs on Apple GPUs** (#2118). They flush subnormal `float`s (non-zero
+  values below about 1.2e-38) to zero, whatever the maths mode, so such a
+  block's results could differ from the CPU's; it now runs on the CPU.
+  Through Vulkan, only a block that computes in `float` or `double` asks the
+  device to keep subnormals, which the NVIDIA driver does although it
+  reports otherwise. Measured over a million values of every class, such a
+  block's multiplications, divisions and square roots give the CPU's bits on
+  CUDA and on Vulkan (an NVIDIA and an AMD GPU).
+  #2217 proposes keeping Apple GPUs for such blocks whose data never reaches
+  the subnormal range.
 
 - **`Object.newInstanceOfClass(name)` finds a class through a hash table**
   (#2148) instead of comparing the name with every class on each call, so the
