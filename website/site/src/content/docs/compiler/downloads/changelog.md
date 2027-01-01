@@ -154,6 +154,13 @@ Everything since 1.1.
 
 ### Fixed
 
+- **A `break` that would leave a `par` block's loop is now a compile error**
+  (#2209), as one that would leave a `par :grid` body already is. It
+  compiled and ended only the chunk of work items the thread was running,
+  so a sum gave 15 on one thread and 500019 on four. Use `continue` to end a
+  work item. A `break` inside a loop or a `switch` of the body's own is
+  unchanged.
+
 - **A program built as objects with `--shared-runtime` and linked by gcc
   with its defaults runs on x86-64 Linux** (#2155). It died on its first use
   of a class with a static initialiser: `libRuntime.so` listed its data

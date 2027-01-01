@@ -1985,6 +1985,14 @@ static BOOL XTParMayBeMatMul(XTBlockNode* body)
     // ── the loop form: exactly one ascending `for (T i in a..b)` ──
     XTForCStyleNode* loop = body.statements.count == 1 && [body.statements[0] isKindOfClass:[XTForCStyleNode class]]
                                 ? (XTForCStyleNode*)body.statements[0] : nil;
+    // A `break` leaving the loop would end only the work item, or the chunk
+    // of items a thread runs, as the range is cut: not the loop. Refused, as
+    // a par :grid body refuses one (#2209); `continue` ends a work item.
+    XTASTNode* brk = loop && !frame[@"grid"] ? XTParItemBreak(loop.body) : nil;
+    if (brk)
+        [self.diagnostics emitError:@"'break' would leave the 'par' block's loop, whose work items run in parallel; "
+                                     "'continue' ends a work item"
+                                 at:brk.location];
     XTVariableDeclNode* iv = [loop.loopInit isKindOfClass:[XTVariableDeclNode class]]
                                  ? (XTVariableDeclNode*)loop.loopInit : nil;
     XTBinaryExprNode* cond = [loop.condition isKindOfClass:[XTBinaryExprNode class]]

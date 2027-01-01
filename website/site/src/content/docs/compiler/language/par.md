@@ -1600,5 +1600,6 @@ unaffected.
 | a body that is not one ascending loop (without `:grid`) | each work item is one iteration of a range |
 | `return` with a value, or inside a loop of the body's own, in a `:grid` body | `return;` ends the work item, and inside a loop it would only end that loop |
 | a `break` that would leave a `:grid` body | `return` ends a work item |
+| a `break` that would leave the block's loop | the items run in parallel, so it would end only one thread's share of them; `continue` ends a work item |
 | assigning a captured scalar | each work item has its own copy; use a reduction or an array |
 | a block without `#import "Par.xc"` | the block needs its runtime |

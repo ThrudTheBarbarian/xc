@@ -16544,6 +16544,24 @@ class Parser
     // loop of n's own (a `break` not inside its switch either). A fixed-order
     // block's item runs its body in a pass of its own only then (#2118). As
     // the reference's XTParItemExits.
+    // The first `break` under n that leaves it (inside no loop or switch of
+    // n's own), or 0: in a par block's loop it would end a chunk's run of
+    // work items, or one item, so it is refused (#2209). As the reference's
+    // XTParItemBreak.
+    static Node* parItemBreak(Node* n, u32 loops, u32 switches) {
+        if (n == (Node*)0) return (Node*)0;
+        u16 k = n.kind();
+        if (k == (u16)nkBreak) return loops == (u32)0 && switches == (u32)0 ? n : (Node*)0;
+        u32 l = loops;
+        u32 w = switches;
+        if (k == (u16)nkForCStyle || k == (u16)nkForIn || k == (u16)nkWhile) l = l + (u32)1;
+        if (k == (u16)nkSwitch) w = w + (u32)1;
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1) {
+            Node* b = Parser.parItemBreak(n.kid(i), l, w);
+            if (b != (Node*)0) return b;
+        }
+        return (Node*)0;
+    }
     static bool parItemExits(Node* n, u32 loops, u32 switches) {
         if (n == (Node*)0) return false;
         u16 k = n.kind();
@@ -16877,6 +16895,14 @@ class Parser
             body = (Node*)frame.get((Hashable*)String.withCString("gridBody"));
         // The loop form: exactly one ascending `for (T i in a..b)`.
         Node* loop = (body.kidCount() == (u32)1 && body.kid((u32)0).kind() == (u16)nkForCStyle) ? body.kid((u32)0) : (Node*)0;
+        // A `break` leaving the loop would end only the work item, or the
+        // chunk a thread runs: not the loop. Refused, as a par :grid body
+        // refuses one (#2209). As the reference.
+        Node* brk = loop != 0 && loop.kidCount() == (u32)4 && frame.get((Hashable*)String.withCString("grid")) == 0
+                        ? Parser.parItemBreak(loop.kid((u32)3), (u32)0, (u32)0) : (Node*)0;
+        if (brk != 0)
+            _errorAt(String.withCString("'break' would leave the 'par' block's loop, whose work items run in parallel; "
+                                        "'continue' ends a work item"), brk);
         Node* iv = (Node*)0;
         Node* cond = (Node*)0;
         Node* step = (Node*)0;
@@ -18449,7 +18475,7 @@ class Parser
         if (check((u16)tokTypedef))  return parseTypedef();
         if (check((u16)tokStruct))   return parseStruct(true);
         if (check((u16)tokEnum))     return parseEnum();
-        if (check(tokBreak))    { Token* bt = cur(); advance(); expect(tokSemicolon); parGridBreak(bt); return mk(nkBreak); }
+        if (check(tokBreak))    { Token* bt = cur(); advance(); expect(tokSemicolon); parGridBreak(bt); Node* bn = mk(nkBreak); bn.setPos(bt.fileId(), bt.line(), bt.col()); return bn; }
         if (check(tokContinue)) { advance(); expect(tokSemicolon); return mk(nkContinue); }
         if (check((u16)tokGoto)) {
             // `goto <label>;` — a C-porting aid (undocumented as a language feature).

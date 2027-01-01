@@ -228,6 +228,7 @@ NSString* XTPrecedenceSpecOf(NSArray<XTToken*>* t);
 // a parse in the block's frame gives its loops.
 XTASTNode* XTASTDeepCopy(XTASTNode* n);
 BOOL XTParItemExits(XTASTNode* body);
+XTASTNode* _Nullable XTParItemBreak(XTASTNode* body);
 void XTASTRename(XTASTNode* n, NSString* from, NSString* to);
 void XTASTEachChild(id obj, void (^f)(id child));
 BOOL XTASTReplace(XTASTNode* root, XTASTNode* old, XTASTNode* rep);

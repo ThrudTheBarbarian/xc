@@ -152,6 +152,38 @@ BOOL XTParItemExits(XTASTNode* body)
     return pfwExitsIn(body, 0, 0);
     }
 
+// The first `break` under `n` that leaves it (one inside no loop or switch of
+// n's own), or nil. In a par block's loop such a break would end a chunk's
+// run of work items, or one item, by the threads' cut of the range, so it is
+// refused (#2209). The port's Parser.parItemBreak.
+static XTASTNode* _Nullable pfwBreakIn(id _Nullable n, NSUInteger loops, NSUInteger switches)
+    {
+    if (!n)
+        return nil;
+    if ([n isKindOfClass:[XTBreakNode class]])
+        return loops == 0 && switches == 0 ? (XTASTNode*)n : nil;
+    BOOL loop = [n isKindOfClass:[XTForCStyleNode class]] || [n isKindOfClass:[XTForInNode class]] || [n isKindOfClass:[XTWhileNode class]];
+    BOOL sw = [n isKindOfClass:[XTSwitchNode class]];
+    __block XTASTNode* found = nil;
+    pfwEachIvar(n, ^(Ivar iv, id val) {
+      (void)iv;
+      if (found)
+          return;
+      if (pfwTreeObject(val))
+          found = pfwBreakIn(val, loops + (loop ? 1 : 0), switches + (sw ? 1 : 0));
+      else
+          for (id e in (NSArray*)val)
+              if (!found && pfwTreeObject(e))
+                  found = pfwBreakIn(e, loops + (loop ? 1 : 0), switches + (sw ? 1 : 0));
+    });
+    return found;
+    }
+
+XTASTNode* _Nullable XTParItemBreak(XTASTNode* body)
+    {
+    return pfwBreakIn(body, 0, 0);
+    }
+
 // The identifier names and called function names under n, in tree order, for
 // the globals a `par` block reaches through the helper functions it calls
 // (#2161). As the port's Parser.parCollectNames.
