@@ -723,9 +723,9 @@ item), and the groups' values are combined by the same tree, level by
 level, so a block gives the CPU's bits on a GPU as well. A run split across
 devices as tiles keeps it too: each tile is whole groups of 256 from the
 range's start, and the groups' values are combined as one run's would be,
-on the CPU, Metal, Vulkan and CUDA. Tiles on another machine still combine
-in their own order. Under `:goal(speed)` the order is not
-fixed.
+on the CPU, Metal, Vulkan and CUDA, and on another machine's GPU: its
+daemon sends back each group's value, and the program combines them. Under
+`:goal(speed)` the order is not fixed.
 
 Even under accuracy, a NaN's payload bits are not kept from one device to
 another. A NaN stays a NaN and every other value is exact, but an operation

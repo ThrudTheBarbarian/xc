@@ -2596,9 +2596,7 @@ class ParCudaWorker : ParWorker
         _kernel = kernel(src);
         if (_kernel == (pointer)0)
             return false;
-        // A tile sent back as raw partials (to a coordinator that folds them
-        // by its own count) keeps the device fold.
-        _doneAt = l.tree != (i64)0 && !proto.rawPartials() ? doneCounter(src) : (u64)0;
+        _doneAt = l.tree != (i64)0 ? doneCounter(src) : (u64)0;
         u8* obj = proto.objBytes();
         _snap = (u8*)malloc((u64)l.size);
         if (_snap == (u8*)0)
@@ -2941,7 +2939,7 @@ class ParCudaWorker : ParWorker
                 {
                 t.raw = Data.withLength((u32)0);
                 for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
-                    t.raw.appendBytes(parts[r], (u32)(l.nback * l.redStride[r]));
+                    t.raw.appendBytes(parts[r], (u32)((_doneAt != (u64)0 ? l.nparts : l.nback) * l.redStride[r]));
                 }
             else if (_doneAt != (u64)0)
                 t.partial = l.treeTile(_proto, &parts[0], t.lo);

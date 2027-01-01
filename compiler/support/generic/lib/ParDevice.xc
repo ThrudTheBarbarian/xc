@@ -666,7 +666,15 @@ class ParLayout : Object
                 memcpy((pointer)(gb + redOff[r]), (pointer)(parts[r] + k * redStride[r]), (u64)redSize[r]);
             c.treeGroup(lo + k * (i64)256, g);
             }
-        foldN(c, parts, nparts);
+        // The tile's value in group order, as a CPU run's (runTree) is: the
+        // value a block uses when a tile of it does not take the tree, and
+        // the one a remote tile's check compares with the CPU's.
+        for (i64 k = (i64)0; k < nparts; k = k + (i64)1)
+            {
+            for (u32 r = (u32)0; r < nred; r = r + (u32)1)
+                memcpy((pointer)(gb + redOff[r]), (pointer)(parts[r] + k * redStride[r]), (u64)redSize[r]);
+            c.merge(g);
+            }
         c.treeBegin();
         return c;
         }

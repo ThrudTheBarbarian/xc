@@ -76,7 +76,7 @@ Everything since 1.1.
   one, where the tree's independent adds overlap. A GPU uses the same order
   (Metal, Vulkan, CUDA and WebGPU), so such a block gives the same bits on
   a GPU as on the CPU, and a run split into tiles across the CPU and the
-  GPUs keeps it too. Tiles on another machine do not yet.
+  GPUs keeps it too, tiles on another machine's GPU included.
 - **A tensor temporary read only by a later statement is computed in that
   statement's loop and never made**, when optimising. In
   `s = 1.0 / (1.0 + Math.exp(-x)); dx += dy * s * (1.0 + x * (1.0 - s));`,

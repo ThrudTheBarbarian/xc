@@ -316,6 +316,29 @@ else
 fi
 kill $XCD8 2> /dev/null
 wait $XCD8 2> /dev/null
+# A fixed-order block (#2118 part 3): accuracy-goal float sums cut into
+# tiles over the daemon and the CPU pool keep each 256-item group's partial
+# across the wire, and the coordinator combines them in the CPU's order: the
+# bits are a one-thread CPU run's. The daemon is on the queue for certain.
+PORT9=$((PORT + 8))
+daemon "$L/xcd9.log" XCD_HOME="$L/home1" XC_PAR_REPORT=1 -- -port $PORT9 -no-mdns
+XCD9=$XPID
+if $XC -q -O2 -H . -o "$L/sums" tests/driver/par-fixed-order-gpu/sums.xc > "$L/sums.build" 2>&1; then
+    XC_PAR=cpu XC_PAR_THREADS=1 "$L/sums" 2> /dev/null | grep -v 'ran on' > "$L/sums.cpu"
+    mkdir -p "$L/st_sums"
+    XCC_SETTINGS_DIR="$L/st_sums" XC_PAR_REMOTE=127.0.0.1:$PORT9 XC_PAR_WORKERS=remote,cpu XC_PAR_REPORT=1 "$L/sums" > "$L/sums.out" 2> "$L/sums.err"
+    grep -v 'ran on\|^par:' "$L/sums.out" > "$L/sums.rem"
+    if [ -s "$L/sums.cpu" ] && cmp -s "$L/sums.cpu" "$L/sums.rem" && grep -q 'taken' "$L/xcd9.log"; then
+        echo "PASS remote fixed order"
+    else
+        echo "FAIL remote fixed order"; diff "$L/sums.cpu" "$L/sums.rem" | head -4
+        grep -q 'taken' "$L/xcd9.log" || echo "    the daemon took no block"; rc=1
+    fi
+else
+    echo "FAIL remote fixed order: sums.xc does not build"; head -3 "$L/sums.build"; rc=1
+fi
+kill $XCD9 2> /dev/null
+wait $XCD9 2> /dev/null
 [ $rc = 0 ] && rm -rf "$L"
 echo "--- remote: $([ $rc = 0 ] && echo pass || echo FAIL) ---"
 exit $rc

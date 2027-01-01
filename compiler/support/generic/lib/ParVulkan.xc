@@ -3526,7 +3526,7 @@ class ParVulkanWorker : ParWorker
             }
         // A fixed-order block's tile keeps its workgroups' partials (#2118
         // part 3).
-        ParVulkan.record(cb, _slot, &_set[d], l, t.lo, t.hi, false, l.tree != (i64)0 && !_proto.rawPartials());
+        ParVulkan.record(cb, _slot, &_set[d], l, t.lo, t.hi, false, l.tree != (i64)0);
         if (gVkDiscrete)
             {
             // The tile's written slices and its partials, back to the host-visible side.
@@ -3645,7 +3645,7 @@ class ParVulkanWorker : ParWorker
                 {
                 t.raw = Data.withLength((u32)0);
                 for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
-                    t.raw.appendBytes(parts[r], (u32)(l.nback * l.redStride[r]));
+                    t.raw.appendBytes(parts[r], (u32)((l.tree != (i64)0 ? l.nparts : l.nback) * l.redStride[r]));
                 }
             else if (l.tree != (i64)0)
                 t.partial = l.treeTile(_proto, &parts[0], t.lo);

@@ -1873,8 +1873,19 @@ class ParRemoteWorker : ParWorker
                 parts[r] = raw + off;
                 off = off + (u32)(nback * l.redStride[r]);
                 }
-            ParChunk* c = _proto.copyChunk();
-            l.foldN(c, &parts[0], nback);
+            // A fixed-order tile's groups, one partial each, stored as the
+            // block's (#2118 part 3); a daemon that folded them gives one.
+            ParChunk* c = (ParChunk*)0;
+            if (l.tree != (i64)0 && nback > (i64)0 && nback == (t.hi - t.lo + (i64)255) / (i64)256)
+                {
+                l.nparts = nback;
+                c = l.treeTile(_proto, &parts[0], t.lo);
+                }
+            else
+                {
+                c = _proto.copyChunk();
+                l.foldN(c, &parts[0], nback);
+                }
             for (u32 r = (u32)0; check && r < l.nred; r = r + (u32)1)
                 same = same && memcmp((pointer)(c.objBytes() + l.redOff[r]), (pointer)(cpu.objBytes() + l.redOff[r]), (u64)l.redSize[r]) == (i32)0;
             t.partial = check && !same ? cpu : c;
@@ -3444,7 +3455,12 @@ class ParRemoteServe
             // (its kernel form may reduce on the device): the program folds
             // by this count, not its own.
             l.plan(t.lo, t.hi);
-            ParWire.fieldI64(f, "NBACK", l.nback);
+            // The count the partials came back as: a fixed-order tile keeps
+            // one a 256-item group where its device could (#2118 part 3).
+            i64 per = (i64)0;
+            for (u32 r = (u32)0; r < l.nred; r = r + (u32)1)
+                per = per + l.redStride[r];
+            ParWire.fieldI64(f, "NBACK", t.raw != (Data*)0 && per > (i64)0 ? (i64)t.raw.length() / per : l.nback);
             }
         // The daemon's time on the tile, from take to completion, so the
         // program separates the link from the compute.
