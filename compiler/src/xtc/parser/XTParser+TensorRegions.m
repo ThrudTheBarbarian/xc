@@ -178,7 +178,7 @@ static NSString* XTRKey(XTSourceLocation* at)
 // The statement at the current token, as a region when it is one, joined
 // with the named statements right after it (step 2); else the statement as
 // parsed. Nil only when the signature is not one a region takes.
-- (nullable XTASTNode*)parseTensorRegion:(NSString*)sig
+- (nullable XTASTNode*)parseTensorRegion:(NSString*)sig join:(BOOL)join
     {
     if (![XTParser tensorRegionParts:sig])
         return nil;
@@ -208,7 +208,9 @@ static NSString* XTRKey(XTSourceLocation* at)
             break;
             }
         [items addObject:item];
-        next = [self tensorRegionAt:[self currentLocation]];
+        // Only a list's statement joins the next: a braceless body's next
+        // statement is outside the body.
+        next = join ? [self tensorRegionAt:[self currentLocation]] : nil;
         }
     if (!items.count)
         return after.firstObject;

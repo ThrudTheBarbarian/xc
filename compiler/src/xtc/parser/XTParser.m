@@ -3679,6 +3679,9 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
 - (nullable XTASTNode*)parseListStatement
     {
     self.pwInList = YES;
+    // A statement of a list may join the next one into a tensor region
+    // (#2116); a braceless body may not: the next statement is outside it.
+    self.tensorRegionJoin = YES;
     return [self parseStatement];
     }
 
@@ -3697,11 +3700,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
     XTToken* cur = [self currentToken];
 
     // An element-wise tensor statement sema named (#2116): written here as a
-    // region, a par block with the kernel as its fallback.
+    // region, a par block with the kernel as its fallback. Joined with the
+    // named statements after it only as a statement of a list (a block or a
+    // case body), read here and cleared, so a body parsed inside this
+    // statement never joins what follows it.
+    BOOL regionJoin = self.tensorRegionJoin;
+    self.tensorRegionJoin = NO;
     NSString* regionSig = [self tensorRegionAt:cur.location];
     if (regionSig)
         {
-        XTASTNode* r = [self parseTensorRegion:regionSig];
+        XTASTNode* r = [self parseTensorRegion:regionSig join:regionJoin];
         if (r)
             return r;
         }

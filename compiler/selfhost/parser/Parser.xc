@@ -118,6 +118,7 @@ class Parser
     Array*  _tensorRegions;  // #2116: the statements to write as regions (file id, line, column, signature)
     Map*    _tRegionSites;   // _tensorRegions by site, made on first use
     bool    _tRegionBusy;    // parsing a region's statement or text: no region inside it
+    bool    _tRegionJoin;    // the statement being parsed is a list's (parseListStatement)
     u32     _tRegionCount;   // the next region's number, for its own names
     u32     _tkRegionPos;    // the walk's place in the signature (tkRegionWalk)
     String* _tkRegionValue;  // tensorRegionSetup's results: the flat element,
@@ -4984,7 +4985,7 @@ class Parser
 
     // The statement at the current token, as a region when it is one; else
     // the statement as parsed.
-    Node* parseTensorRegion(String* sig)
+    Node* parseTensorRegion(String* sig, bool join)
     {
         if (!tensorRegionSetup(sig)) return (Node*)0;
         Array* items = new Array();
@@ -5010,7 +5011,8 @@ class Parser
                 break;
             }
             items.add((Object*)item);
-            next = tensorRegionAt(cur());
+            // Only a list's statement joins the next. As the reference.
+            next = join ? tensorRegionAt(cur()) : (String*)0;
         }
         if (items.count() == (u32)0) return after.count() > (u32)0 ? (Node*)after.get((u32)0) : (Node*)0;
         Node* region = tensorRegionBuild(items);
@@ -9948,6 +9950,8 @@ class Parser
     Node* parseListStatement(void)
     {
         _pwInList = true;
+        // A list's statement may join the next into a tensor region (#2116).
+        _tRegionJoin = true;
         return parseStatement();
     }
 
@@ -9960,9 +9964,11 @@ class Parser
         // An element-wise tensor statement sema named (#2116): a region. As
         // the reference.
         Node* stmtNode = (Node*)0;
+        bool regionJoin = _tRegionJoin;
+        _tRegionJoin = false;
         String* regionSig = tensorRegionAt(stmtTok);
         if (regionSig != (String*)0)
-            stmtNode = parseTensorRegion(regionSig);
+            stmtNode = parseTensorRegion(regionSig, regionJoin);
         if (stmtNode == (Node*)0)
             stmtNode = parseStatementInner(inList);
         if (stmtNode != 0 && stmtNode.line() == (u32)0)

@@ -260,6 +260,7 @@ void parAutoGoals(XTASTNode* n, NSInteger g);
 - (BOOL)inTensorSource;
 // #2116: a statement written at its site as a region (XTParser+TensorRegions).
 @property(nonatomic) BOOL tensorRegionBusy;
+@property(nonatomic) BOOL tensorRegionJoin;   // the statement being parsed is a list's (parseListStatement)
 @property(nonatomic) NSUInteger tensorRegionCount;
 @property(nonatomic, strong, nullable) NSDictionary<NSString*, NSString*>* tensorRegionSites;
 - (BOOL)parAutoSmall:(XTASTNode*)loop from:(NSUInteger)from to:(NSUInteger)to;
@@ -415,7 +416,7 @@ BOOL parAutoPointsToData(XTType* _Nullable t, NSUInteger strip);
 // #2116: XTParser+TensorRegions.m.
 @interface XTParser (TensorRegions)
 - (nullable NSString*)tensorRegionAt:(XTSourceLocation*)at;
-- (nullable XTASTNode*)parseTensorRegion:(NSString*)sig;
+- (nullable XTASTNode*)parseTensorRegion:(NSString*)sig join:(BOOL)join;
 @end
 
 NS_ASSUME_NONNULL_END
