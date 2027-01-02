@@ -45,13 +45,14 @@ struct UXGemTree
 // GTK and the web draw a label's text.
 i32 GEM_LABEL_H = 14;
 i32 GEM_LABEL_X = 3;
-// A SCROLLBAR (aes.h): a G_SLIDER's ob_spec, its value in permille.
+// A SCROLLBAR (aes.h): a G_SLIDER's ob_spec, its value in permille.  The fields are i16
+// because the AES's C SCROLLBAR is four int16_t: this is passed straight to libGEM.
 struct UXGemBar
     {
-    i32 vert;
-    i32 value;
-    i32 page;
-    i32 arrows;
+    i16 vert;
+    i16 value;
+    i16 page;
+    i16 arrows;
     }
 // The live trees, so the draw (which is handed the bare OBJECT array) finds a tree's peers.
 UXGemTree* gGemTrees[64];
