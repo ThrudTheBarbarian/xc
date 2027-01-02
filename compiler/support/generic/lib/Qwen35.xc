@@ -535,7 +535,7 @@ class Qwen35
                 y = _deltaNet(L, x);
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            tensor<f32, 2> act = Inference.swigluLinear(x, L.gateProj, L.upProj, speed);
             h = h + Inference.linear(act, L.downProj, speed);
             }
         _position++;
@@ -622,7 +622,7 @@ class Qwen35
                 y = _deltaNetBlock(L, x);
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            tensor<f32, 2> act = Inference.swigluLinear(x, L.gateProj, L.upProj, speed);
             h = h + Inference.linear(act, L.downProj, speed);
             }
         _position = _position + n;
@@ -937,7 +937,7 @@ class Qwen35
                 }
             h = h + y;
             x = Inference.rmsNorm(h, L.postNorm, eps);
-            tensor<f32, 2> act = Inference.swiglu(Inference.linear(x, L.gateProj, speed), Inference.linear(x, L.upProj, speed));
+            tensor<f32, 2> act = Inference.swigluLinear(x, L.gateProj, L.upProj, speed);
             h = h + Inference.linear(act, L.downProj, speed);
             }
         tensor<f32, 2> hn = Inference.rmsNorm(h, _norm, eps);
