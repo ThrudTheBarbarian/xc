@@ -11753,7 +11753,12 @@ class ClassInfo
             // A BLOCK is an ARC scope. What it owns is released when control
             // leaves it — unless control left by a terminator, which has
             // already run every enclosing scope's teardown on its way out.
-            pushArcScope();
+            // A decl list is not one: its declarations belong to the scope
+            // around it (a tensor region's new tensor, #2116), as the
+            // reference's lowerBlockStmt: skips the frame for isDeclList.
+            bool scoped = !n.hasFlag((u32)NF_DECLLIST);
+            if (scoped)
+                pushArcScope();
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 {
                 // Once the current block has a TERMINATOR, the rest of this
@@ -11772,9 +11777,12 @@ class ClassInfo
                     continue;
                 lowerStmt(n.kid(i));
                 }
-            if (!_failed && _blk.term() == 0)
-                releaseTopScope();
-            popArcScope();
+            if (scoped)
+                {
+                if (!_failed && _blk.term() == 0)
+                    releaseTopScope();
+                popArcScope();
+                }
             return;
             }
         if (k == (u16)nkVariableDecl)

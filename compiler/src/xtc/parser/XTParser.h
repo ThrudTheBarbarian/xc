@@ -94,6 +94,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The kernels of the unit's tensor expressions, one signature each, as sema
 // asked for them: the parse writes each one's source after the classes.
 @property(nonatomic, nullable) NSArray<NSString*>* tensorKernels;
+// The element-wise tensor statements to write at their site as regions
+// (#2116): sema's tensorRegionRequests, `file<TAB>line<TAB>column<TAB>sig`.
+@property(nonatomic, nullable) NSArray<NSString*>* tensorRegions;
 
 /****************************************************************************\
 |* Initialise the parser with a token stream, a type table for resolving
@@ -175,6 +178,19 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString*)tensorKernelName:(NSString*)sig;
 + (NSArray<NSString*>*)tensorKernelClasses:(NSString*)sig;
 + (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal;
+// What a region (#2116) writes for an element-wise kernel's signature: the
+// operands (`kind`, `elem`, `rank`), the result's rank `R` and element `er`,
+// `set` and `reads` (the destination read, `d`), the result class `dc`, the
+// kernel's `hash`, and the flat loop's element as `lets` then `value`, over
+// b<k>[o<k> + i] (a tensor operand), v<k> (a scalar) and rb[ro + i] (the
+// destination). Nil for a kernel a region does not take (matmul,
+// block-scaled, f4).
++ (nullable NSDictionary*)tensorRegionParts:(NSString*)sig;
+// The kernel writer's spellings, for a region's text: a tensor class, an
+// element type as source writes it, a `simd:` pointer to elements.
++ (NSString*)tensorRegionClass:(NSString*)elem rank:(NSInteger)rank;
++ (NSString*)tensorRegionSource:(NSString*)elem;
++ (NSString*)tensorRegionSimdPtr:(NSString*)elem;
 + (NSString*)tensorChunkKernelSource:(NSString*)sig;
 + (NSString*)tensorMxKernelSource:(NSString*)sig goal:(NSUInteger)goal;
 @end

@@ -77,6 +77,17 @@ Everything since 1.1.
   (Metal, Vulkan, CUDA and WebGPU), so such a block gives the same bits on
   a GPU as on the CPU, and a run split into tiles across the CPU and the
   GPUs keeps it too, tiles on another machine's GPU included.
+  a GPU as on the CPU; a run split into tiles across devices does not yet.
+  one, where the tree's independent adds overlap. GPU runs, and runs split
+  into tiles across devices, still combine in their own order.
+- **Tensor statements next to each other share one loop**, when optimising
+  (#2116). Element-wise statements of the same rank in a row run as one par
+  block over the elements when every destination and operand is contiguous
+  and of one shape and none shares a destination's storage; a statement
+  reading an earlier one's new tensor takes its element as just computed.
+  Otherwise each statement runs on its own, as before, with the same
+  results. The conditions are on the
+  [tensors page](/compiler/language/tensors/#one-pass-for-each-expression).
 - **A tensor temporary read only by a later statement is computed in that
   statement's loop and never made**, when optimising. In
   `s = 1.0 / (1.0 + Math.exp(-x)); dx += dy * s * (1.0 + x * (1.0 - s));`,

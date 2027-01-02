@@ -100,6 +100,7 @@ static void XTClassTableMake(NSMutableString* src, NSArray<NSString*>* names, NS
     BOOL _stdTakeRestart;                     // shareStdlibStateIn took some: the pass again
     NSMutableArray<NSString*>* _preCarried;   // …and those one carries as source, never this library's own
     NSArray<NSString*>* _tensorKernels;  // the kernels of its tensor expressions (signatures), sema's ask
+    NSArray<NSString*>* _tensorRegions;  // its tensor statements to write as regions (#2116), sema's ask
     NSArray<NSString*>* _stdlibDirs;   // the preprocessor's standard-library directories
     NSString* _cryptoLibDir;           // the Crypto framework's files the standard library compiles in (#1794)
     NSMutableSet<NSString*>* _noDebugInfoWarned;   // libraries already warned about, once across a --par-style=auto restart
@@ -2403,6 +2404,7 @@ static NSString* libraryAbiId(NSString* output)
     _secretImport = NO;
     _classArenaImport = NO;
     _tensorKernels = nil;
+    _tensorRegions = nil;
     _parMatmul = NO;
     return [self frontendPassForFile:inputFile];
     }
@@ -3180,6 +3182,7 @@ static NSString* libraryAbiId(NSString* output)
     parser.tensorReady = _tensorImport;
     parser.importedTensorNames = ifaceTensors;
     parser.tensorKernels = _tensorKernels;
+    parser.tensorRegions = _tensorRegions;
     // Loops become blocks only where a block has threads to run on: the
     // arm64, x86-64, win64 and wasm32 back ends. On xt6502, the Atari and
     // arm9 a block runs serially, and the lifting only moves the loop's code.
@@ -3820,7 +3823,12 @@ static NSString* libraryAbiId(NSString* output)
         _atFmtUsed = _atFmtUsed || wantAt;
         _packRoutines = _packRoutines | wantPack;
         if (wantKernels)
+            {
             _tensorKernels = wantKernels;
+            // The statements sema read in this pass, for the next parse to
+            // write as regions (#2116).
+            _tensorRegions = [sema tensorRegionRequests];
+            }
         // A tensor's matrix product is a grid block the GPU runtimes run as
         // their tiles: PAR_MATMUL now, not after another parse.
         for (NSString* k in wantKernels)

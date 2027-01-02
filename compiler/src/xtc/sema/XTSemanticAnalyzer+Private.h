@@ -297,6 +297,8 @@
 // the nodes a larger tree took in.
 @property(nonatomic, nullable) NSMapTable* tensorTrees;
 @property(nonatomic, nullable) NSHashTable* tensorAbsorbed;
+// tensorRegionRequests' entries (#2116).
+@property(nonatomic, nullable) NSMutableArray<NSArray*>* tensorRegions;   // @[value node, entry]
 // The matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`).
 @property(nonatomic, nullable) NSMutableSet<NSString*>* tensorMatmuls;
 // Set while the target of an assignment is analysed: a slice of a

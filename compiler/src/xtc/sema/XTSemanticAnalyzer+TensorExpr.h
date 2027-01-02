@@ -32,6 +32,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)tensorRefuseCondition:(XTASTNode*)cond;
 // The kernels the unit's expressions need, by signature, sorted.
 - (NSArray<NSString*>*)tensorKernelRequests;
+// The element-wise tensor statements the next parse may write at their site
+// as a region (#2116), when optimising: `file<TAB>line<TAB>column<TAB>sig`
+// each, in source order.
+- (NSArray<NSString*>*)tensorRegionRequests;
 - (void)tensorAnalyzeBlock:(XTBlockNode*)block;
 @end
 

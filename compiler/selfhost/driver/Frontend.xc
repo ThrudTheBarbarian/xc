@@ -100,6 +100,7 @@ class FeOptions
     bool _classArenaImport; // m68k: the unit takes `&arr[i]`, so ClassArena.xc is imported (#636)
     bool _parMatmul;     // a grid block may be a matrix product: PAR_MATMUL is 1
     Array* _tensorKernels; // the kernels of its tensor expressions (signatures), sema's ask
+    Array* _tensorRegions; // its tensor statements to write as regions (#2116), sema's ask
     // Sema found a call to Object.className() or Object.newInstanceOfClass():
     // the class-name table is on (injectClassNames, and the restart in lower).
     bool _classNames;
@@ -212,6 +213,7 @@ class FeOptions
         _classArenaImport = false;
         _parMatmul = false;
         _tensorKernels = (Array*)0;
+        _tensorRegions = (Array*)0;
         _classNames = false;
         _atFormat = false;
         _packRoutines = (u32)0;
@@ -805,6 +807,14 @@ class FeOptions
     void setTensorKernels(Array* a)
         {
         _tensorKernels = a;
+        }
+    Array* tensorRegions(void)
+        {
+        return _tensorRegions;
+        }
+    void setTensorRegions(Array* a)
+        {
+        _tensorRegions = a;
         }
     bool classNames(void)
         {
@@ -1529,6 +1539,7 @@ class FeOptions
         parser.setTensorReady(o.tensorImport());
         parser.setImportedTensorNames(ifaceTensors);
         parser.setTensorKernels(o.tensorKernels());
+        parser.setTensorRegions(o.tensorRegions());
 
         parser.setParRuntimeHidden(IfaceImport.hidesFile(String.withCString("Par.xc")));
         Node* program = parser.parse();
@@ -1844,6 +1855,9 @@ class FeOptions
             if (wantKernels != (Array*)0)
                 {
                 o.setTensorKernels(wantKernels);
+                // The statements to write as regions in the next parse
+                // (#2116). As the reference.
+                o.setTensorRegions(sema.tensorRegionRequests());
                 // A tensor's matrix product is a grid block the GPU runtimes
                 // run as their tiles: PAR_MATMUL now, not after another
                 // parse. As the reference.
