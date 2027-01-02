@@ -113,6 +113,7 @@ class Sema
     Array* _tAbsorbed;
     Array* _tensorKernelsGiven;
     bool _tensorFuse;            // a tensor temporary fused into its reader, when optimising (tensorAnalyzeBlock)
+    Array* _tRegions;            // #2116: [value node, entry] for tensorRegionRequests
     Array* _tensorMatmuls;       // the matrix products a call of tensor<E, 2>.matmul needs (`mm:<E>`)
     bool _tensorMxWrite;         // typing an assignment's target: a slice of a block-scaled tensor there must be a view
     Node* _tensorMxWriteNode;    // the target of the assignment whose kernel is being called: typed again, still written
@@ -7448,6 +7449,7 @@ class Sema
                 && !st.hasFlag((u32)NF_STATIC) && !st.hasFlag((u32)NF_GLOBAL) && st.op() != 0 && Sema.tensorTypeRank(st.op()) > 0)
                 x = st.kid((u32)0).deepCopy();
             typeStmt(st);
+            tensorNoteRegion(st);
             if (x == 0)
                 continue;
             // b, c: X an element-wise tree of names and literals.
@@ -7481,6 +7483,75 @@ class Sema
             b.setKid(i, gone);
             tensorSetAbsorbed(init, true);
             }
+        }
+
+    bool tensorIsAbsorbed(Node* n)
+        {
+        if (_tNodes == 0)
+            return false;
+        for (u32 i = _tNodes.count(); i > 0; i = i - (u32)1)
+            if ((Node*)_tNodes.get(i - (u32)1) == n)
+                return ((Number*)_tAbsorbed.get(i - (u32)1)).asI64() != 0;
+        return false;
+        }
+
+    // A statement whose value is one element-wise tensor tree with a kernel
+    // of its own (#2116), when optimising: the next parse may write it at
+    // its site as a region. Not block-scaled, packed or f4, nor absorbed
+    // into its reader. As the reference's tensorNoteRegion:.
+    void tensorNoteRegion(Node* st)
+        {
+        if (!_tensorFuse)
+            return;
+        Node* v = (Node*)0;
+        if (st.kind() == (u16)nkVariableDecl && st.kidCount() > (u32)0)
+            v = st.kid((u32)0);
+        else if (st.kind() == (u16)nkExprStatement && st.kidCount() > (u32)0)
+            v = st.kid((u32)0);
+        if (v == 0)
+            return;
+        Array* t = tensorTreeOf(v);
+        if (t == 0 && v.kind() == (u16)nkAssign && _isOp(v.op(), "=") && v.kidCount() > (u32)1)
+            {
+            v = v.kid((u32)1);
+            t = tensorTreeOf(v);
+            }
+        if (t == 0 || tensorIsAbsorbed(v))
+            return;
+        String* full = (String*)t.get((u32)4);
+        if (full == 0 || full.byteLength() == 0 || full.contains(String.withCString("$"))
+            || full.contains(String.withCString(":f4:"))
+            || !(full.hasPrefix(String.withCString("new ")) || full.hasPrefix(String.withCString("set:"))))
+            return;
+        if (_tRegions == 0)
+            _tRegions = new Array();
+        // The statement's start (its first token), where the parse meets it.
+        bool sp = st.stmtLine() != (u32)0;
+        String* e = String.withU32(sp ? st.stmtFileId() : (u32)st.fileId());
+        e.appendCString("\t");
+        e.append(String.withU32(sp ? st.stmtLine() : (u32)st.line()));
+        e.appendCString("\t");
+        e.append(String.withU32(sp ? st.stmtCol() : (u32)st.col()));
+        e.appendCString("\t");
+        e.append(full);
+        Array* pair = new Array();
+        pair.add((Object*)v);
+        pair.add((Object*)e);
+        _tRegions.add((Object*)pair);
+        }
+
+    Array* tensorRegionRequests(void)
+        {
+        Array* out = new Array();
+        if (_tRegions == 0)
+            return out;
+        for (u32 i = (u32)0; i < _tRegions.count(); i = i + (u32)1)
+            {
+            Array* pair = (Array*)_tRegions.get(i);
+            if (!tensorIsAbsorbed((Node*)pair.get((u32)0)))
+                out.add(pair.get((u32)1));
+            }
+        return out;
         }
 
     Array* tensorKernelRequests(void)
