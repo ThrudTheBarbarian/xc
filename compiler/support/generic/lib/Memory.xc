@@ -385,8 +385,24 @@ class Memory
     static void wipe(pointer p, u64 n) : constantTime
     {
         u8* b = (u8*)p;
+#if ARCH_arm64 || ARCH_x86_64 || ARCH_wasm32
+        // Eight bytes at a time where an unaligned store is legal and cheap,
+        // the tail a byte at a time (#2234).
+        u64 i = (u64)0;
+        while (n - i >= (u64)8)
+            {
+            ((u64*)(b + i))[0] = (u64)0;
+            i = i + (u64)8;
+            }
+        while (i < n)
+            {
+            b[i] = (u8)0;
+            i = i + (u64)1;
+            }
+#else
         for (u64 i = (u64)0; i < n; i = i + (u64)1)
             b[i] = (u8)0;
+#endif
     }
 
 #if ARCH_arm64 || ARCH_x86_64 || ARCH_armv7 || ARCH_m68k || ARCH_wasm32

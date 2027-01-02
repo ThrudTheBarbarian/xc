@@ -82,9 +82,12 @@ u32 deriveTag(secret: u8* key, u32 n)
 A secret local or parameter is wiped when its scope ends, however it ends:
 falling off the end of a block, `return` (after the result has been read),
 `break`, `continue` or a throw. The variable is kept in memory, so the wipe
-clears its only home, and the wipe is a call the optimiser neither removes
-nor inlines away. A static local lives as long as the program and is not
-wiped.
+clears its only home. A scalar (an integer, a bool, a float or a pointer) is
+cleared by a single zero store of its width; an array or a struct by a call
+to `Memory.wipe`, which clears eight bytes at a time on arm64, x86-64 and
+wasm32 and a byte at a time on the other targets. The optimiser keeps both
+the store and the call. A static local lives as long as the program and is
+not wiped.
 
 A function that holds a secret also zeroes its whole stack frame before it
 returns, so values it computed from the secret in ordinary locals, and copies
@@ -93,6 +96,12 @@ function does the same. Frames up to 1 KB are cleared with straight-line
 stores, so a constant-time function gains no branch from it. To keep this
 true, a function that holds a secret is inlined only into another function
 whose frame is cleared.
+
+On a target that zeroes the frame, the outermost scope of a `:constantTime`
+function is not wiped separately when it ends: the frame zeroing before each
+return clears those locals too. A scope that ends earlier, inside the
+function, is wiped when it ends, and xt6502, which has no frame zeroing,
+wipes every scope.
 
 | Target | Wiped on scope exit | Frame zeroed on return |
 |---|---|---|

@@ -59,6 +59,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setDebugInfo:(BOOL)on;
 // x86-64 Linux: a zero-filled global array may pass 4 GB (#646).
 + (void)setLargeData:(BOOL)on;
+// The target zeroes a function's frame before it returns (#1605): every
+// target but xt6502.
++ (void)setFrameScrub:(BOOL)on;
 + (BOOL)debugInfo;
 + (BOOL)itableProtocols;
 

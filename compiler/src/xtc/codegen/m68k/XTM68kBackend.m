@@ -3869,6 +3869,7 @@ static NSString* m68kRefusePredicate(int p, NSString* dflt)
         break;
         }
 
+    case XTIROpStoreVolatile: // a secret scalar's wipe (#2234): same store
     case XTIROpStore:
         {
         XTIROperand* valOp = insn.operands[1];

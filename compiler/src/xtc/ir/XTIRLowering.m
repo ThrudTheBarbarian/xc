@@ -847,6 +847,15 @@ static BOOL sLargeData = NO;
     sLargeData = on;
     }
 
+// The target zeroes a function's frame before it returns (#1605, part 2b):
+// every target but xt6502. As the port's _frameScrub.
+static BOOL sFrameScrub = NO;
+
++ (void)setFrameScrub:(BOOL)on
+    {
+    sFrameScrub = on;
+    }
+
 // Over 4 GB, an array is a zero-filled global's only, and only where the
 // target lays such data out (x86-64 Linux, #646): a local or an initialised
 // global that large is still refused, as everywhere else. As the port.
@@ -3673,6 +3682,25 @@ static NSString* XTDescribeNodeKind(XTASTNodeKind k)
     XTIRValue* newMem = [self allocateValueOfType:[XTIRType memoryType]
                                            atSite:self.currentBlock];
     XTIRInsn* insn = [[XTIRInsn alloc] initWithOpcode:XTIROpStore
+                                               result:nil
+                                             operands:@[ [XTIROperand useWithValueId:pointer.valueId],
+                                                         [XTIROperand useWithValueId:value.valueId],
+                                                         [XTIROperand useWithValueId:self.memToken.valueId] ]
+                                               dbgLoc:nil];
+    insn.memoryResult = newMem;
+    [self.currentBlock appendInstruction:insn];
+    self.memToken = newMem;
+    }
+
+// A store the optimiser keeps whatever happens to the value afterwards: the
+// zeroing of a `secret:` scalar's slot at its scope's exit (#2234). The
+// volatile flag keeps it from dead-store removal in an ordinary function; a
+// `:constantTime` one keeps it anyway. As the port's emitSecretWipeScalar.
+- (void)emitStoreVolatileRaw:(XTIRValue*)pointer value:(XTIRValue*)value
+    {
+    XTIRValue* newMem = [self allocateValueOfType:[XTIRType memoryType]
+                                           atSite:self.currentBlock];
+    XTIRInsn* insn = [[XTIRInsn alloc] initWithOpcode:XTIROpStoreVolatile
                                                result:nil
                                              operands:@[ [XTIROperand useWithValueId:pointer.valueId],
                                                          [XTIROperand useWithValueId:value.valueId],
@@ -18191,13 +18219,22 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
     return NO;
     }
 
-// The wipes of one frame's secrets, last-declared first: Memory.wipe(&x,
-// sizeof x), a `:constantTime` function the optimiser neither inlines into
-// ordinary code nor removes. Run after the frame's releases (a secret object
-// pointer is released through its slot first) and before its names unshadow.
+// The wipes of one frame's secrets, last-declared first: a scalar's slot gets
+// a single volatile zero store, an array's or a struct's a call to
+// Memory.wipe(&x, sizeof x), a `:constantTime` function the optimiser neither
+// inlines into ordinary code nor removes (#2234). Run after the frame's
+// releases (a secret object pointer is released through its slot first) and
+// before its names unshadow.
+//
+// The outermost frame of a `:constantTime` function is skipped on a target
+// that scrubs frames: the frame scrub at its return zeroes the same bytes
+// (part 2b). Inner scopes end before that and keep their wipes, and xt6502,
+// which has no frame scrub, keeps them all.
 - (void)emitSecretWipesForFrame:(nullable NSMutableArray<NSString*>*)frame
     {
     if (!frame || !self.secretFrames)
+        return;
+    if (sFrameScrub && self.currentFunction.constantTime && frame == self.arcScopeStack.firstObject)
         return;
     NSMutableArray<NSArray*>* list = [self.secretFrames objectForKey:frame];
     for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--)
@@ -18211,6 +18248,23 @@ static void asmClobberWarn(XTDiagnosticEngine* diag, NSString* text, XTAsmBlockN
         XTIRValue* addr = [self pinnedAddr:pl name:name outType:&ptrTy];
         if (!addr)
             continue;
+        // A scalar slot (an integer, a bool, a float, a pointer) is one store
+        // of its own width: the slot holds the value and nothing else.
+        if (pl.type.kind != XTIRTypeKindAgg && pl.type.kind != XTIRTypeKindVec &&
+            pl.type.kind != XTIRTypeKindVoid && pl.type.kind != XTIRTypeKindMemory)
+            {
+            XTIRValue* z = nil;
+            if (ptrTy.kind == XTIRTypeKindPtr)
+                z = [self nullPointerOfType:ptrTy];
+            else if (ptrTy.kind == XTIRTypeKindF32 || ptrTy.kind == XTIRTypeKindF64)
+                z = [self emitInsnOpcode:XTIROpConst
+                                   result:ptrTy
+                                 operands:@[ [XTIROperand immFWithType:ptrTy rawBytes:0] ]];
+            else
+                z = [self constOfIR:0 type:ptrTy];
+            [self emitStoreVolatileRaw:addr value:z];
+            continue;
+            }
         XTIRType* u64 = [self irTypeForASTType:[XTType u64Type] at:nil];
         XTIRValue* n = [self allocateValueOfType:u64 atSite:self.currentBlock];
         [self.currentBlock appendInstruction:[[XTIRInsn alloc] initWithOpcode:XTIROpConst

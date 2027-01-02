@@ -3895,6 +3895,9 @@ static NSString* libraryAbiId(NSString* output)
                                     && ([_options.effectiveTarget.os isEqualToString:@"android"]
                                         || [_options.effectiveTarget.os isEqualToString:@"macos"]
                                         || [_options.effectiveTarget.os isEqualToString:@"ios"])))];
+    // A function's frame is zeroed before it returns (#1605, part 2b) on every
+    // target but xt6502, which has no frame to zero. As the port.
+    [XTIRLowering setFrameScrub:![_options.effectiveTarget.cpu isEqualToString:@"6502"]];
     [XTIRDbgLoc resetFiles];
     // -g: the program's own source is file 1, which names the compile unit
     // (imports are lowered first and would otherwise take the number).
