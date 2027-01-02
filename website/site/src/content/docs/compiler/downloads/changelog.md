@@ -197,6 +197,14 @@ Everything since 1.1.
 
 ### Fixed
 
+- **Small nests of counted loops stay loops under `--par-style=auto` however
+  their bounds are spelled** (#2235). A nest whose trips multiply to under
+  65536 was kept a loop only when its inner loops were written
+  `j = 0; j < 16; j++`; with a cast bound (`j < (u32)16`) or a spelled-out
+  step (`j = j + (u32)1`, `j += 1`) it became a `par` block, run on every
+  call. 1.1's Ed25519, compiled from source through `-I`, verified in 6.1 ms
+  instead of 1.6.
+
 - **`Ed25519.verify`, which has only public inputs, no longer runs through
   the constant-time arithmetic of `sign`**: 0.65 ms per 64-byte message on
   arm64 macOS, from 7.6 ms (1.45 ms in 1.1); `Multisig` and ECVRF
