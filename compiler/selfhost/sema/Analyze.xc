@@ -240,8 +240,6 @@ class Analyze
             for (u32 j = i + (u32)1; j < b.kidCount(); j = j + (u32)1)
                 {
                 Node* nxt = b.kid(j);
-                if (namesLocal(nxt, name) && storedName(nxt) == (String*)0)
-                    break;
                 String* again = storedName(nxt);
                 if (again != (String*)0 && again.equals(name))
                     {
@@ -254,6 +252,11 @@ class Analyze
                     j = b.kidCount();
                     continue;
                     }
+                // Any other mention reads it, including a store to another
+                // local whose RHS names it — `float s = u * v;` is a use of
+                // u even though the statement is itself a store.
+                if (namesLocal(nxt, name))
+                    break;
                 if (opaque(nxt) || (!local && callsIn(nxt)))
                     break;
                 }
