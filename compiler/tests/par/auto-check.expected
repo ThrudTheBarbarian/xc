@@ -39,7 +39,7 @@ par-auto-trace: recog.xc:45 serial rule=label form=for name=- reds=- grid=- impl
 par-auto-trace: recog.xc:47 serial rule=outer-write form=for name=- reds=- grid=- impl=-
 par-auto-trace: recog.xc:48 lifted rule=block form=for name=recog.xc:48 reds=+:sacc grid=1 impl=1
 par-auto-trace: recog.xc:49 serial rule=outer-write form=for name=- reds=- grid=- impl=-
-par-auto-trace: recog.xc:52 lifted rule=block form=for name=recog.xc:52 reds=- grid=1 impl=2
+par-auto-trace: recog.xc:52 serial rule=block-refused form=for name=- reds=- grid=- impl=-
 par-auto-trace: recog.xc:53 serial rule=break form=for name=- reds=- grid=- impl=-
 par-auto-trace: recog.xc:54 lifted rule=block form=for name=recog.xc:54 reds=- grid=1 impl=3
 par-auto-trace: recog.xc:56 serial rule=reduction-uses form=for name=- reds=- grid=- impl=-

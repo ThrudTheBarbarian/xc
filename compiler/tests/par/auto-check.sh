@@ -130,8 +130,8 @@ i32 main(void)
     for (u32 i = 0; i < n; i++) sacc = sacc + (i32)-c[i];
     for (u32 i = 0; i < n; i++) sacc = sacc + -c[i];
     for (u32 i = 0; i < n; i++) acc = acc * 3 + a[i];
-    // `break` is inside an inner loop or switch when the `{` it sits in is
-    // the first after a `for`, `while` or `switch`, braced or not.
+    // `break` inside an inner loop or switch, braced or not; the first's leaves the
+    // outer loop (its inner `for` is braceless), which the block refuses (#2209).
     for (u32 i = 0; i < n; i++) { u32 t = 0; for (u32 j = 0; j < 4; j++) t += j; if (t > 50) { break; } b[i] = t; }
     for (u32 i = 0; i < n; i++) { if (a[i] > 3) break; b[i] = 1; }
     for (u32 i = 0; i < n; i++) { switch (a[i]) { case 1: b[i] = 2; break; default: b[i] = 3; } }
