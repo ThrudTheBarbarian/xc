@@ -25,6 +25,7 @@
 #import "P256.xc"
 #import "Keys.xc"
 #import "Blake2b.xc"
+#import "Blake3.xc"
 #import "Argon2.xc"
 #import "Sha3.xc"
 #import "MlKem.xc"
