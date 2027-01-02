@@ -185,6 +185,7 @@ static NSString* XTRKey(XTSourceLocation* at)
     NSMutableArray<NSDictionary*>* items = [NSMutableArray array];
     NSMutableArray<XTASTNode*>* after = [NSMutableArray array];
     NSString* next = sig;
+    NSUInteger runEnd = self.pos;
     while (next)
         {
         XTSourceLocation* at = [self currentLocation];
@@ -208,12 +209,35 @@ static NSString* XTRKey(XTSourceLocation* at)
             break;
             }
         [items addObject:item];
+        runEnd = self.pos;
         // Only a list's statement joins the next: a braceless body's next
         // statement is outside the body.
         next = join ? [self tensorRegionAt:[self currentLocation]] : nil;
         }
     if (!items.count)
         return after.firstObject;
+    // A new tensor a later statement of the run reads, named nowhere after
+    // the run in its block, is dead once the loop has read each element:
+    // the shared loop keeps its elements in a local and neither stores nor
+    // makes it (#2116 step 4); the fallback still does, for the kernels.
+    if (items.count > 1)
+        for (NSUInteger j = 0; j + 1 < items.count; j++)
+            {
+            XTVariableDeclNode* d = items[j][@"decl"];
+            if (!d)
+                continue;
+            BOOL read = NO;
+            for (NSUInteger q = j + 1; q < items.count && !read; q++)
+                for (XTASTNode* leaf in items[q][@"leaves"])
+                    if ([leaf isKindOfClass:[XTIdentifierNode class]] && [((XTIdentifierNode*)leaf).identName isEqualToString:d.varName])
+                        read = YES;
+            if (read && ![self tensorRegionNamed:d.varName from:runEnd])
+                {
+                NSMutableDictionary* m = [items[j] mutableCopy];
+                m[@"dead"] = @YES;
+                items[j] = m;
+                }
+            }
     XTBlockNode* region = [self tensorRegionBuild:items];
     if (!after.count)
         return region;
@@ -222,6 +246,28 @@ static NSString* XTRKey(XTSourceLocation* at)
     XTBlockNode* both = [[XTBlockNode alloc] initWithStatements:@[ region, after[0] ] location:region.location];
     both.isDeclList = YES;
     return both;
+    }
+
+// Whether name is a token from `from` to the end of the block the parse is
+// in (the `}` that closes it). Any use counts, in any inner scope.
+- (BOOL)tensorRegionNamed:(NSString*)name from:(NSUInteger)from
+    {
+    NSInteger depth = 0;
+    for (NSUInteger i = from; i < self.tokens.count; i++)
+        {
+        XTToken* t = self.tokens[i];
+        if (t.type == XTTokenLBrace)
+            depth++;
+        else if (t.type == XTTokenRBrace)
+            {
+            if (depth == 0)
+                return NO;
+            depth--;
+            }
+        else if (t.type == XTTokenIdentifier && [t.value isEqualToString:name])
+            return YES;
+        }
+    return NO;
     }
 
 // Whether item can join a run that starts with first: the same rank, and
@@ -554,10 +600,12 @@ static NSUInteger XTRLocals(NSString* lets)
         [flat appendFormat:@"%@(%@)", flat.length ? @" && " : @"", f];
         if (decl)
             [decls appendFormat:@"%@ %@;\n", dc, decl.varName];
-        if (!set)
+        BOOL dead = [it[@"dead"] boolValue];
+        if (!set && !dead)
             [setup appendFormat:@"%@ = %@_make(%@);\n", decl.varName, dc, dims];
-        [setup appendFormat:@"%@ rb%lu = (%@)%@._storage.data;\nu64 ro%lu = %@._offset;\n", P, (unsigned long)j, P, dn,
-                            (unsigned long)j, dn];
+        if (!dead)
+            [setup appendFormat:@"%@ rb%lu = (%@)%@._storage.data;\nu64 ro%lu = %@._offset;\n", P, (unsigned long)j, P, dn,
+                                (unsigned long)j, dn];
         for (NSUInteger k = 0; k < kind.count; k++)
             {
             if ([kind[k] isEqualToString:@"s"])
@@ -584,7 +632,9 @@ static NSUInteger XTRLocals(NSString* lets)
             lets = [lets stringByReplacingOccurrencesOfString:read withString:with];
             value = [value stringByReplacingOccurrencesOfString:read withString:with];
             }
-        if (fused)
+        if (fused && dead)
+            [body appendFormat:@"%@%@ t%lu = %@;\n", lets, [XTParser tensorRegionSource:er], (unsigned long)j, value];
+        else if (fused)
             [body appendFormat:@"%@%@ t%lu = %@;\nrb%lu[ro%lu + i] = t%lu;\n", lets, [XTParser tensorRegionSource:er], (unsigned long)j,
                                value, (unsigned long)j, (unsigned long)j, (unsigned long)j];
         else
