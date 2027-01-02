@@ -20,7 +20,10 @@
 // it, the expanded key or the nonce is :constantTime (the scalar
 // multiplication swaps with masks; the reductions have no data-dependent
 // branch), and the working copies are wiped before they return. Verification
-// handles only public values.
+// handles only public values (the signature, the public key and the
+// message), so it takes a variable-time path of its own: the same field
+// without secret locals, and [S]B - [k]A in one double-scalar
+// multiplication with width-5 sliding windows.
 #import "Foundation.xc"
 #import "Sha512.xc"
 #import "Memory.xc"
@@ -59,12 +62,16 @@ class Ed25519
         Ed25519._zero(r);
         r[0] = (i64)1;
         }
+    // The secret temporaries of _car and _sel are declared outside their
+    // loops: a secret local is wiped as its scope ends, and once per call
+    // costs less than once per limb.
     static void _car(secret: i64* o) : constantTime
         {
-        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+        secret: i64 c = (i64)0;
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
             {
             o[i] = o[i] + ((i64)1 << (i64)16);
-            secret: i64 c = o[i] >> (i64)16;
+            c = o[i] >> (i64)16;
             if (i < (u32)15)
                 o[i + (u32)1] = o[i + (u32)1] + c - (i64)1;
             else
@@ -76,9 +83,10 @@ class Ed25519
     static void _sel(secret: i64* p, secret: i64* q, secret: i64 b) : constantTime
         {
         secret: i64 c = ~(b - (i64)1);
-        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
+        secret: i64 t = (i64)0;
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
             {
-            secret: i64 t = c & (p[i] ^ q[i]);
+            t = c & (p[i] ^ q[i]);
             p[i] = p[i] ^ t;
             q[i] = q[i] ^ t;
             }
@@ -170,17 +178,20 @@ class Ed25519
             }
         Ed25519._set(o, &c[0]);
         }
+    // o = i^((p - 5) / 8), for decoding a public point.
     static void _pow2523(i64* o, i64* i)
         {
         i64 c[16];
-        Ed25519._set(&c[0], i);
-        for (i32 a = (i32)250; a >= (i32)0; a = a - (i32)1)
+        for (u32 k = (u32)0; k < (u32)16; k = k + (u32)1) : serial
+            c[k] = i[k];
+        for (i32 a = (i32)250; a >= (i32)0; a = a - (i32)1) : serial
             {
-            Ed25519._mul(&c[0], &c[0], &c[0]);
+            Ed25519._vmul(&c[0], &c[0], &c[0]);
             if (a != (i32)1)
-                Ed25519._mul(&c[0], &c[0], i);
+                Ed25519._vmul(&c[0], &c[0], i);
             }
-        Ed25519._set(o, &c[0]);
+        for (u32 k = (u32)0; k < (u32)16; k = k + (u32)1) : serial
+            o[k] = c[k];
         }
 
     // ── the group: a point is four field elements (X, Y, Z, T), 64 limbs ──
@@ -327,6 +338,303 @@ class Ed25519
         return e[0] < (u8)0xed;
         }
 
+    // ── public-data arithmetic, for verification ─────────────────────────
+    // The same field and group as above, for public values only: no secret
+    // locals (so no wipes and no frame scrub), not :constantTime (so the
+    // optimiser inlines them), loops kept serial (a 16-limb loop is far
+    // too small for a par block), and a double-scalar multiplication with
+    // sliding windows in place of two ladders. Never pass a secret here.
+    static void _vadd(i64* o, i64* a, i64* b)
+        {
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            o[i] = a[i] + b[i];
+        }
+    static void _vsub(i64* o, i64* a, i64* b)
+        {
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            o[i] = a[i] - b[i];
+        }
+    static void _vcar(i64* o)
+        {
+        for (u32 i = (u32)0; i < (u32)15; i = i + (u32)1) : serial
+            {
+            i64 c = o[i] >> (i64)16;
+            o[i + (u32)1] = o[i + (u32)1] + c;
+            o[i] = o[i] - (c << (i64)16);
+            }
+        i64 c = o[15] >> (i64)16;
+        o[0] = o[0] + (i64)38 * c;
+        o[15] = o[15] - (c << (i64)16);
+        }
+    static void _vmul(i64* o, i64* a, i64* b)
+        {
+        i64 t[31];
+        for (u32 i = (u32)0; i < (u32)31; i = i + (u32)1) : serial
+            t[i] = (i64)0;
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            {
+            i64 ai = a[i];
+            for (u32 j = (u32)0; j < (u32)16; j = j + (u32)1) : serial
+                t[i + j] = t[i + j] + ai * b[j];
+            }
+        for (u32 i = (u32)0; i < (u32)15; i = i + (u32)1) : serial
+            o[i] = t[i] + (i64)38 * t[i + (u32)16];
+        o[15] = t[15];
+        Ed25519._vcar(o);
+        Ed25519._vcar(o);
+        }
+    // o = i^(p - 2), the inverse of i (0 for 0).
+    static void _vinv(i64* o, i64* i)
+        {
+        i64 c[16];
+        for (u32 k = (u32)0; k < (u32)16; k = k + (u32)1) : serial
+            c[k] = i[k];
+        for (i32 a = (i32)253; a >= (i32)0; a = a - (i32)1) : serial
+            {
+            Ed25519._vmul(&c[0], &c[0], &c[0]);
+            if (a != (i32)2 && a != (i32)4)
+                Ed25519._vmul(&c[0], &c[0], i);
+            }
+        for (u32 k = (u32)0; k < (u32)16; k = k + (u32)1) : serial
+            o[k] = c[k];
+        }
+    // The canonical 32 bytes of a field element.
+    static void _vpack(u8* o, i64* n)
+        {
+        i64 m[16];
+        i64 t[16];
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            t[i] = n[i];
+        Ed25519._vcar(&t[0]);
+        Ed25519._vcar(&t[0]);
+        Ed25519._vcar(&t[0]);
+        for (u32 j = (u32)0; j < (u32)2; j = j + (u32)1) : serial
+            {
+            m[0] = t[0] - (i64)0xffed;
+            for (u32 i = (u32)1; i < (u32)15; i = i + (u32)1) : serial
+                {
+                m[i] = t[i] - (i64)0xffff - ((m[i - (u32)1] >> (i64)16) & (i64)1);
+                m[i - (u32)1] = m[i - (u32)1] & (i64)0xffff;
+                }
+            m[15] = t[15] - (i64)0x7fff - ((m[14] >> (i64)16) & (i64)1);
+            m[14] = m[14] & (i64)0xffff;
+            // No borrow out of the top: t was at least p, so take t - p.
+            if (((m[15] >> (i64)16) & (i64)1) == (i64)0)
+                for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+                    t[i] = m[i];
+            }
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            {
+            o[(u32)2 * i] = (u8)(t[i] & (i64)0xff);
+            o[(u32)2 * i + (u32)1] = (u8)((t[i] >> (i64)8) & (i64)0xff);
+            }
+        }
+    static bool _vneq(i64* a, i64* b)
+        {
+        u8 c[32];
+        u8 d[32];
+        Ed25519._vpack(&c[0], a);
+        Ed25519._vpack(&d[0], b);
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
+            if (c[i] != d[i])
+                return true;
+        return false;
+        }
+    // The low bit of the canonical form.
+    static i64 _vpar(i64* a)
+        {
+        u8 d[32];
+        Ed25519._vpack(&d[0], a);
+        return (i64)(d[0] & (u8)1);
+        }
+    // p += q, TweetNaCl's unified addition (it also doubles).
+    static void _vpadd(i64* p, i64* q)
+        {
+        i64 a[16];
+        i64 b[16];
+        i64 c[16];
+        i64 d[16];
+        i64 t[16];
+        i64 e[16];
+        i64 f[16];
+        i64 g[16];
+        i64 h[16];
+        Ed25519._vsub(&a[0], p + (u32)16, p);
+        Ed25519._vsub(&t[0], q + (u32)16, q);
+        Ed25519._vmul(&a[0], &a[0], &t[0]);
+        Ed25519._vadd(&b[0], p, p + (u32)16);
+        Ed25519._vadd(&t[0], q, q + (u32)16);
+        Ed25519._vmul(&b[0], &b[0], &t[0]);
+        Ed25519._vmul(&c[0], p + (u32)48, q + (u32)48);
+        Ed25519._vmul(&c[0], &c[0], &_ed_D2[0]);
+        Ed25519._vmul(&d[0], p + (u32)32, q + (u32)32);
+        Ed25519._vadd(&d[0], &d[0], &d[0]);
+        Ed25519._vsub(&e[0], &b[0], &a[0]);
+        Ed25519._vsub(&f[0], &d[0], &c[0]);
+        Ed25519._vadd(&g[0], &d[0], &c[0]);
+        Ed25519._vadd(&h[0], &b[0], &a[0]);
+        Ed25519._vmul(p, &e[0], &f[0]);
+        Ed25519._vmul(p + (u32)16, &h[0], &g[0]);
+        Ed25519._vmul(p + (u32)32, &g[0], &f[0]);
+        Ed25519._vmul(p + (u32)48, &e[0], &h[0]);
+        }
+    // p = 2p: dbl-2008-hwcd for a = -1 (4 squarings, 4 multiplications).
+    static void _vdbl(i64* p)
+        {
+        i64 a[16];
+        i64 b[16];
+        i64 c[16];
+        i64 e[16];
+        i64 f[16];
+        i64 g[16];
+        i64 h[16];
+        Ed25519._vmul(&a[0], p, p);                          // A = X^2
+        Ed25519._vmul(&b[0], p + (u32)16, p + (u32)16);      // B = Y^2
+        Ed25519._vmul(&c[0], p + (u32)32, p + (u32)32);
+        Ed25519._vadd(&c[0], &c[0], &c[0]);                  // C = 2 Z^2
+        Ed25519._vadd(&e[0], p, p + (u32)16);
+        Ed25519._vmul(&e[0], &e[0], &e[0]);
+        Ed25519._vsub(&e[0], &e[0], &a[0]);
+        Ed25519._vsub(&e[0], &e[0], &b[0]);                  // E = (X + Y)^2 - A - B
+        Ed25519._vsub(&g[0], &b[0], &a[0]);                  // G = B - A
+        Ed25519._vsub(&f[0], &g[0], &c[0]);                  // F = G - C
+        Ed25519._vadd(&h[0], &a[0], &b[0]);
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            h[i] = -h[i];                                    // H = -A - B
+        Ed25519._vmul(p, &e[0], &f[0]);
+        Ed25519._vmul(p + (u32)16, &g[0], &h[0]);
+        Ed25519._vmul(p + (u32)32, &f[0], &g[0]);
+        Ed25519._vmul(p + (u32)48, &e[0], &h[0]);
+        }
+    // p = -p (negate X and T).
+    static void _vneg(i64* p)
+        {
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            {
+            p[i] = -p[i];
+            p[(u32)48 + i] = -p[(u32)48 + i];
+            }
+        }
+    static void _vppack(u8* r, i64* p)
+        {
+        i64 tx[16];
+        i64 ty[16];
+        i64 zi[16];
+        Ed25519._vinv(&zi[0], p + (u32)32);
+        Ed25519._vmul(&tx[0], p, &zi[0]);
+        Ed25519._vmul(&ty[0], p + (u32)16, &zi[0]);
+        Ed25519._vpack(r, &ty[0]);
+        r[31] = r[31] ^ (u8)(Ed25519._vpar(&tx[0]) << (i64)7);
+        }
+    // The width-5 sliding-window form of a 32-byte scalar below 2^255:
+    // 256 digits, each 0 or odd in -15..15, sum of r[i] 2^i = s.
+    static void _slide(i32* r, u8* s)
+        {
+        for (u32 i = (u32)0; i < (u32)256; i = i + (u32)1) : serial
+            r[i] = (i32)((s[i >> (u32)3] >> (u8)(i & (u32)7)) & (u8)1);
+        for (u32 i = (u32)0; i < (u32)256; i = i + (u32)1) : serial
+            {
+            if (r[i] == (i32)0)
+                continue;
+            for (u32 b = (u32)1; b <= (u32)6 && i + b < (u32)256; b = b + (u32)1) : serial
+                {
+                if (r[i + b] == (i32)0)
+                    continue;
+                i32 v = r[i + b] << (i32)b;
+                if (r[i] + v <= (i32)15)
+                    {
+                    r[i] = r[i] + v;
+                    r[i + b] = (i32)0;
+                    }
+                else if (r[i] - v >= (i32)-15)
+                    {
+                    r[i] = r[i] - v;
+                    for (u32 k = i + b; k < (u32)256; k = k + (u32)1) : serial
+                        {
+                        if (r[k] == (i32)0)
+                            {
+                            r[k] = (i32)1;
+                            break;
+                            }
+                        r[k] = (i32)0;
+                        }
+                    }
+                else
+                    break;
+                }
+            }
+        }
+    // The odd multiples P, 3P, ..., 15P into tab (8 points of 64 limbs).
+    static void _oddMultiples(i64* tab, i64* p)
+        {
+        i64 p2[64];
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
+            {
+            tab[i] = p[i];
+            p2[i] = p[i];
+            }
+        Ed25519._vdbl(&p2[0]);
+        for (u32 k = (u32)1; k < (u32)8; k = k + (u32)1) : serial
+            {
+            i64* dst = tab + k * (u32)64;
+            i64* src = tab + (k - (u32)1) * (u32)64;
+            for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
+                dst[i] = src[i];
+            Ed25519._vpadd(dst, &p2[0]);
+            }
+        }
+    // r += d * P for a window digit d, from P's odd multiples.
+    static void _vaddDigit(i64* r, i64* tab, i32 d)
+        {
+        if (d == (i32)0)
+            return;
+        i64 t[64];
+        i64* src = tab + (u32)((d > (i32)0 ? d : -d) >> (i32)1) * (u32)64;
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
+            t[i] = src[i];
+        if (d < (i32)0)
+            Ed25519._vneg(&t[0]);
+        Ed25519._vpadd(r, &t[0]);
+        }
+    // out = a P + b Q (Straus-Shamir with width-5 sliding windows), for
+    // public scalars a and b below 2^255 and public points. Variable time.
+    static void _vdsm(i64* out, u8* a, i64* p, u8* b, i64* q)
+        {
+        i32 as[256];
+        i32 bs[256];
+        Ed25519._slide(&as[0], a);
+        Ed25519._slide(&bs[0], b);
+        i64 pt[512];
+        i64 qt[512];
+        Ed25519._oddMultiples(&pt[0], p);
+        Ed25519._oddMultiples(&qt[0], q);
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
+            out[i] = (i64)0;
+        out[16] = (i64)1;
+        out[32] = (i64)1;
+        i32 top = (i32)255;
+        while (top >= (i32)0 && as[top] == (i32)0 && bs[top] == (i32)0) : serial
+            top = top - (i32)1;
+        for (i32 i = top; i >= (i32)0; i = i - (i32)1) : serial
+            {
+            Ed25519._vdbl(out);
+            Ed25519._vaddDigit(out, &pt[0], as[i]);
+            Ed25519._vaddDigit(out, &qt[0], bs[i]);
+            }
+        }
+    // The base point B.
+    static void _vbase(i64* p)
+        {
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            {
+            p[i] = _ed_X[i];
+            p[(u32)16 + i] = _ed_Y[i];
+            p[(u32)32 + i] = (i64)0;
+            }
+        p[32] = (i64)1;
+        Ed25519._vmul(p + (u32)48, &_ed_X[0], &_ed_Y[0]);
+        }
+
     // The point -A for an encoding (r = -A), false when it is not a point.
     static bool _unpackNeg(i64* r, u8* p)
         {
@@ -338,49 +646,54 @@ class Ed25519
         i64 den4[16];
         i64 den6[16];
         i64 zero[16];
-        Ed25519._zero(&zero[0]);
-        Ed25519._one(r + (u32)32);
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            {
+            zero[i] = (i64)0;
+            r[(u32)32 + i] = (i64)0;
+            }
+        r[32] = (i64)1;
         Ed25519._unpack(r + (u32)16, p);
-        Ed25519._mul(&num[0], r + (u32)16, r + (u32)16);
-        Ed25519._mul(&den[0], &num[0], &_ed_D[0]);
-        Ed25519._sub(&num[0], &num[0], r + (u32)32);
-        Ed25519._add(&den[0], r + (u32)32, &den[0]);
-        Ed25519._mul(&den2[0], &den[0], &den[0]);
-        Ed25519._mul(&den4[0], &den2[0], &den2[0]);
-        Ed25519._mul(&den6[0], &den4[0], &den2[0]);
-        Ed25519._mul(&t[0], &den6[0], &num[0]);
-        Ed25519._mul(&t[0], &t[0], &den[0]);
+        Ed25519._vmul(&num[0], r + (u32)16, r + (u32)16);
+        Ed25519._vmul(&den[0], &num[0], &_ed_D[0]);
+        Ed25519._vsub(&num[0], &num[0], r + (u32)32);
+        Ed25519._vadd(&den[0], r + (u32)32, &den[0]);
+        Ed25519._vmul(&den2[0], &den[0], &den[0]);
+        Ed25519._vmul(&den4[0], &den2[0], &den2[0]);
+        Ed25519._vmul(&den6[0], &den4[0], &den2[0]);
+        Ed25519._vmul(&t[0], &den6[0], &num[0]);
+        Ed25519._vmul(&t[0], &t[0], &den[0]);
         Ed25519._pow2523(&t[0], &t[0]);
-        Ed25519._mul(&t[0], &t[0], &num[0]);
-        Ed25519._mul(&t[0], &t[0], &den[0]);
-        Ed25519._mul(&t[0], &t[0], &den[0]);
-        Ed25519._mul(r, &t[0], &den[0]);
-        Ed25519._mul(&chk[0], r, r);
-        Ed25519._mul(&chk[0], &chk[0], &den[0]);
-        if (Ed25519._neq(&chk[0], &num[0]))
-            Ed25519._mul(r, r, &_ed_I[0]);
-        Ed25519._mul(&chk[0], r, r);
-        Ed25519._mul(&chk[0], &chk[0], &den[0]);
-        if (Ed25519._neq(&chk[0], &num[0]))
+        Ed25519._vmul(&t[0], &t[0], &num[0]);
+        Ed25519._vmul(&t[0], &t[0], &den[0]);
+        Ed25519._vmul(&t[0], &t[0], &den[0]);
+        Ed25519._vmul(r, &t[0], &den[0]);
+        Ed25519._vmul(&chk[0], r, r);
+        Ed25519._vmul(&chk[0], &chk[0], &den[0]);
+        if (Ed25519._vneq(&chk[0], &num[0]))
+            Ed25519._vmul(r, r, &_ed_I[0]);
+        Ed25519._vmul(&chk[0], r, r);
+        Ed25519._vmul(&chk[0], &chk[0], &den[0]);
+        if (Ed25519._vneq(&chk[0], &num[0]))
             return false;
-        if (declassify(Ed25519._par(r)) == (i64)(p[31] >> (u8)7))
-            Ed25519._sub(r, &zero[0], r);
-        Ed25519._mul(r + (u32)48, r, r + (u32)16);
+        if (Ed25519._vpar(r) == (i64)(p[31] >> (u8)7))
+            Ed25519._vsub(r, &zero[0], r);
+        Ed25519._vmul(r + (u32)48, r, r + (u32)16);
         return true;
         }
     // Whether the point (any sign) has small order: 8P is the identity.
     static bool _smallOrder(i64* p)
         {
         i64 q[64];
-        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
             q[i] = p[i];
-        Ed25519._padd(&q[0], &q[0]);
-        Ed25519._padd(&q[0], &q[0]);
-        Ed25519._padd(&q[0], &q[0]);
+        Ed25519._vdbl(&q[0]);
+        Ed25519._vdbl(&q[0]);
+        Ed25519._vdbl(&q[0]);
         // The identity has X = 0 and Y = Z.
         i64 zero[16];
-        Ed25519._zero(&zero[0]);
-        return !Ed25519._neq(&q[0], &zero[0]) && !Ed25519._neq(&q[16], &q[32]);
+        for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1) : serial
+            zero[i] = (i64)0;
+        return !Ed25519._vneq(&q[0], &zero[0]) && !Ed25519._vneq(&q[16], &q[32]);
         }
 
     // ── the API ───────────────────────────────────────────────────────────
@@ -420,9 +733,9 @@ class Ed25519
         // r = H(prefix || M) mod L. The buffer holds the secret prefix until
         // R || A overwrites it.
         secret: u8* b = new u8[n + (u32)64];
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
             b[(u32)32 + i] = d[(u32)32 + i];
-        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) : serial
             b[(u32)64 + i] = msg[i];
         Sha512.into(&r[0], b + (u32)32, n + (u32)32);
         Ed25519._reduce(&r[0]);
@@ -431,7 +744,7 @@ class Ed25519
         Ed25519._sbase(&p[0], &r[0]);
         Ed25519._ppack(s, &p[0]);
         // k = H(R || A || M) mod L
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
             {
             b[i] = s[i];
             b[(u32)32 + i] = pk.bytes()[i];
@@ -439,12 +752,12 @@ class Ed25519
         Sha512.into(&h[0], b, n + (u32)64);
         Ed25519._reduce(&h[0]);
         // S = r + k * a mod L
-        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
             x[i] = (i64)0;
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
             x[i] = (i64)r[i];
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
-            for (u32 j = (u32)0; j < (u32)32; j = j + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
+            for (u32 j = (u32)0; j < (u32)32; j = j + (u32)1) : serial
                 x[i + j] = x[i + j] + (i64)h[i] * (i64)d[j];
         Ed25519._modL(s + (u32)32, &x[0]);
         Memory.wipe((pointer)&d[0], (u64)64);
@@ -474,24 +787,23 @@ class Ed25519
         u8 h[64];
         Data* buf = Data.withLength(n + (u32)64);
         u8* b = buf.bytes();
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
             {
             b[i] = sig[i];
             b[(u32)32 + i] = pub[i];
             }
-        for (u32 i = (u32)0; i < n; i = i + (u32)1)
+        for (u32 i = (u32)0; i < n; i = i + (u32)1) : serial
             b[(u32)64 + i] = msg[i];
         Sha512.into(&h[0], b, n + (u32)64);
         Ed25519._reduce(&h[0]);
-        // [S]B - [k]A, packed, must be R.
-        Ed25519._smul(&p[0], &q[0], &h[0]);
-        i64 sb[64];
-        Ed25519._sbase(&sb[0], sig + (u32)32);
-        Ed25519._padd(&p[0], &sb[0]);
+        // [S]B + [k](-A), packed, must be R.
+        i64 base[64];
+        Ed25519._vbase(&base[0]);
+        Ed25519._vdsm(&p[0], sig + (u32)32, &base[0], &h[0], &q[0]);
         u8 t[32];
-        Ed25519._ppack(&t[0], &p[0]);
+        Ed25519._vppack(&t[0], &p[0]);
         u32 diff = (u32)0;
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
+        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1) : serial
             diff = diff | (u32)(t[i] ^ sig[i]);
         return diff == (u32)0;
         }
@@ -585,6 +897,35 @@ class Ed25519
     static void scalarModL(secret: u8* out, secret: i64* x) : constantTime
         {
         Ed25519._modL(out, x);
+        }
+
+    // Public points and scalars only, in variable time (verification):
+    // out = a p + b q, for 32-byte scalars a and b below 2^255.
+    static void pointDoubleScalarPublic(i64* out, u8* a, i64* p, u8* b, i64* q)
+        {
+        Ed25519._vdsm(out, a, p, b, q);
+        }
+
+    // The base point B, for pointDoubleScalarPublic.
+    static void basePoint(i64* p)
+        {
+        Ed25519._vbase(p);
+        }
+
+    // out = 8 p, for a public point.
+    static void pointTimesCofactorPublic(i64* out, i64* p)
+        {
+        for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1) : serial
+            out[i] = p[i];
+        Ed25519._vdbl(out);
+        Ed25519._vdbl(out);
+        Ed25519._vdbl(out);
+        }
+
+    // The canonical 32-byte encoding of a public point, in variable time.
+    static void encodePointPublic(u8* out, i64* p)
+        {
+        Ed25519._vppack(out, p);
         }
 
     // Whether the 32-byte little-endian scalar is below L.

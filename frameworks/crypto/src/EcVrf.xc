@@ -440,10 +440,6 @@ class EcVrf
         for (u32 i = (u32)0; i < alphaLen; i = i + (u32)1)
             b[(u32)2 + saltLen + i] = alpha[i];
         b[total - (u32)1] = (u8)0;
-        u8 eight[32];
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
-            eight[i] = (u8)0;
-        eight[0] = (u8)8;
         u8 hash[64];
         u8 enc[32];
         for (u32 ctr = (u32)0; ctr < (u32)256; ctr = ctr + (u32)1)
@@ -453,8 +449,8 @@ class EcVrf
             i64 cand[64];
             if (Ed25519.decodePoint(&cand[0], &hash[0]))
                 {
-                Ed25519.pointMul(h, &cand[0], &eight[0]);
-                Ed25519.encodePoint(&enc[0], h);
+                Ed25519.pointTimesCofactorPublic(h, &cand[0]);
+                Ed25519.encodePointPublic(&enc[0], h);
                 bool identity = (enc[0] == (u8)1);
                 for (u32 i = (u32)1; i < (u32)32; i = i + (u32)1)
                     if (enc[i] != (u8)0)
@@ -530,14 +526,10 @@ class EcVrf
     // 64 bytes.
     static Data* _proofToHash(u8 suite, i64* gamma)
         {
-        u8 eight[32];
-        for (u32 i = (u32)0; i < (u32)32; i = i + (u32)1)
-            eight[i] = (u8)0;
-        eight[0] = (u8)8;
         i64 g8[64];
-        Ed25519.pointMul(&g8[0], gamma, &eight[0]);
+        Ed25519.pointTimesCofactorPublic(&g8[0], gamma);
         u8 enc[32];
-        Ed25519.encodePoint(&enc[0], &g8[0]);
+        Ed25519.encodePointPublic(&enc[0], &g8[0]);
         u8 b[35];
         b[0] = suite;
         b[1] = (u8)3;
@@ -642,32 +634,27 @@ class EcVrf
         for (u32 i = (u32)0; i < (u32)16; i = i + (u32)1)
             c32[16 + i] = (u8)0;
 
-        // U = s*B - c*Y.
+        // U = s*B - c*Y and V = s*H - c*Gamma: every input is public, so
+        // both take the variable-time double-scalar multiplication.
         i64 Yneg[64];
         for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
             Yneg[i] = pub._point[i];
         Ed25519.pointNegate(&Yneg[0]);
-        i64 cNegY[64];
-        Ed25519.pointMul(&cNegY[0], &Yneg[0], &c32[0]);
+        i64 base[64];
+        Ed25519.basePoint(&base[0]);
         i64 U[64];
-        Ed25519.scalarBase(&U[0], s);
-        Ed25519.pointAdd(&U[0], &cNegY[0]);
-
-        // V = s*H - c*Gamma.
+        Ed25519.pointDoubleScalarPublic(&U[0], s, &base[0], &c32[0], &Yneg[0]);
         i64 gammaNeg[64];
         for (u32 i = (u32)0; i < (u32)64; i = i + (u32)1)
             gammaNeg[i] = gamma[i];
         Ed25519.pointNegate(&gammaNeg[0]);
-        i64 cNegGamma[64];
-        Ed25519.pointMul(&cNegGamma[0], &gammaNeg[0], &c32[0]);
         i64 V[64];
-        Ed25519.pointMul(&V[0], &H[0], s);
-        Ed25519.pointAdd(&V[0], &cNegGamma[0]);
+        Ed25519.pointDoubleScalarPublic(&V[0], s, &H[0], &c32[0], &gammaNeg[0]);
 
         u8 uEnc[32];
         u8 vEnc[32];
-        Ed25519.encodePoint(&uEnc[0], &U[0]);
-        Ed25519.encodePoint(&vEnc[0], &V[0]);
+        Ed25519.encodePointPublic(&uEnc[0], &U[0]);
+        Ed25519.encodePointPublic(&vEnc[0], &V[0]);
         u8 cp[16];
         EcVrf._challenge(&cp[0], suite, pub._raw(), &hstr[0], pb, &uEnc[0], &vEnc[0]);
         u32 diff = (u32)0;

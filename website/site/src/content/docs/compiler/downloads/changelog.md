@@ -186,6 +186,10 @@ Everything since 1.1.
 
 ### Fixed
 
+- **`Ed25519.verify`, which has only public inputs, no longer runs through
+  the constant-time arithmetic of `sign`**: 0.65 ms per 64-byte message on
+  arm64 macOS, from 7.6 ms (1.45 ms in 1.1); `Multisig` and ECVRF
+  verification share the faster path, and signing stays constant-time.
 - **A `break` that would leave a `par` block's loop is now a compile error**
   (#2209), as one that would leave a `par :grid` body already is. It
   compiled and ended only the chunk of work items the thread was running,
