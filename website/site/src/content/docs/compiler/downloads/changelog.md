@@ -201,6 +201,14 @@ Everything since 1.1.
   the constant-time arithmetic of `sign`**: 0.65 ms per 64-byte message on
   arm64 macOS, from 7.6 ms (1.45 ms in 1.1); `Multisig` and ECVRF
   verification share the faster path, and signing stays constant-time.
+- **A large `par` block no longer sticks to one thread after a slow first
+  run**. The small path tried one thread against the CPU threads' best
+  time at that size, which after one run was that run's, and a first run
+  can take several times a warm one (pages and caches touched for the first
+  time). One thread beat it and the block stayed on one thread for good: a
+  million-element tensor update took 7.9 ms against 2.5 ms on the threads.
+  The trial now waits for a second run on the threads at that size.
+
 - **A `break` that would leave a `par` block's loop is now a compile error**
   (#2209), as one that would leave a `par :grid` body already is. It
   compiled and ended only the chunk of work items the thread was running,

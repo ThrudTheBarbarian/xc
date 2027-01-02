@@ -2247,7 +2247,7 @@ class Par
         // nanosecond; vectorised code runs up to some fifty in one), so a
         // size far past it never pays a slow trial. A block whose items run
         // loops of their own has no such bound, and tries only a size whose
-        // run on the CPU's lanes itself took under PAR_SMALL_US (fastBits,
+        // run on the CPU's lanes itself took under PAR_SMALL_US, twice (fastTwice,
         // noteFastLanes): that run's evidence, not a guess at an item's work
         // (#1103). Once for each power of two, whichever order the sizes come.
         u32 bucket = (u32)0;
@@ -2257,7 +2257,7 @@ class Par
         bool canTry = (h.tryMax != (i64)0
                        && (n <= h.tryMax || (h.psItem == (i64)0 && n <= h.tryMax * (i64)8)
                            || (h.psItem > (i64)0 && h.psItem * n < (i64)PAR_SMALL_US * (i64)1000000)))
-                      || (h.fastBits & bit) != (u64)0;
+                      || (h.fastTwice & bit) != (u64)0;
         if (trial && (!canTry || (h.triedBits & bit) != (u64)0))
             return false;
         if (h.pairs >= (i32)0 && ((lo ^ (i64)h.pairs) & (i64)1) != (i64)0)
@@ -2293,7 +2293,7 @@ class Par
         // The time a small run must beat: PAR_SMALL_US, or at a size the
         // lanes ran in more, their best time there (noteFastLanes).
         i64 lim = (i64)PAR_SMALL_US;
-        if ((h.fastBits & bit) != (u64)0 && h.lanesUs[bucket] > lim)
+        if ((h.fastTwice & bit) != (u64)0 && h.lanesUs[bucket] > lim)
             lim = h.lanesUs[bucket];
         if (trial)
             {
@@ -2330,6 +2330,14 @@ class Par
         if (h.lanesUs[bucket] == (i64)0 || us < h.lanesUs[bucket])
             h.lanesUs[bucket] = us < (i64)1 ? (i64)1 : us;
         u64 bit = (u64)1 << (u64)bucket;
+        // The second run at a size: the lanes' best is now the better of two.
+        // A first run pays for pages and caches the block touches first, and
+        // can take several times a warm one; a trial beaten against it
+        // stayed on one thread for good (the periodic check compares with
+        // the same time), a million items running on one thread where the
+        // lanes take a quarter of the time.
+        if ((h.fastBits & bit) != (u64)0)
+            h.fastTwice = h.fastTwice | bit;
         h.fastBits = h.fastBits | bit;
         // A size still on the lanes after its small trial may try again every
         // 64 such runs: one trial preempted on a loaded host, or a recheck
