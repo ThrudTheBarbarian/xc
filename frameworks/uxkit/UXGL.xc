@@ -323,6 +323,32 @@ void glDrawArrays(u32 mode, i32 first, i32 count)
         _uxgl_glDrawArrays(mode, first, count);
         }
     }
+typedef void _uxgl_glDrawArraysInstanced_t(u32 mode, i32 first, i32 count, i32 instancecount);
+_uxgl_glDrawArraysInstanced_t* _uxgl_glDrawArraysInstanced;
+void glDrawArraysInstanced(u32 mode, i32 first, i32 count, i32 instancecount)
+    {
+    if (_uxgl_glDrawArraysInstanced == (_uxgl_glDrawArraysInstanced_t*)0)
+        {
+        _uxgl_glDrawArraysInstanced = (_uxgl_glDrawArraysInstanced_t*)gDriver.glProc((u8*)"glDrawArraysInstanced");
+        }
+    if (_uxgl_glDrawArraysInstanced != (_uxgl_glDrawArraysInstanced_t*)0)
+        {
+        _uxgl_glDrawArraysInstanced(mode, first, count, instancecount);
+        }
+    }
+typedef void _uxgl_glDrawElements_t(u32 mode, i32 count, u32 type, pointer indices);
+_uxgl_glDrawElements_t* _uxgl_glDrawElements;
+void glDrawElements(u32 mode, i32 count, u32 type, pointer indices)
+    {
+    if (_uxgl_glDrawElements == (_uxgl_glDrawElements_t*)0)
+        {
+        _uxgl_glDrawElements = (_uxgl_glDrawElements_t*)gDriver.glProc((u8*)"glDrawElements");
+        }
+    if (_uxgl_glDrawElements != (_uxgl_glDrawElements_t*)0)
+        {
+        _uxgl_glDrawElements(mode, count, type, indices);
+        }
+    }
 typedef void _uxgl_glEnable_t(u32 cap);
 _uxgl_glEnable_t* _uxgl_glEnable;
 void glEnable(u32 cap)
@@ -677,6 +703,19 @@ void glUniform4fv(i32 location, i32 count, float* value)
         _uxgl_glUniform4fv(location, count, value);
         }
     }
+typedef void _uxgl_glUniformMatrix4fv_t(i32 location, i32 count, u8 transpose, float* value);
+_uxgl_glUniformMatrix4fv_t* _uxgl_glUniformMatrix4fv;
+void glUniformMatrix4fv(i32 location, i32 count, u8 transpose, float* value)
+    {
+    if (_uxgl_glUniformMatrix4fv == (_uxgl_glUniformMatrix4fv_t*)0)
+        {
+        _uxgl_glUniformMatrix4fv = (_uxgl_glUniformMatrix4fv_t*)gDriver.glProc((u8*)"glUniformMatrix4fv");
+        }
+    if (_uxgl_glUniformMatrix4fv != (_uxgl_glUniformMatrix4fv_t*)0)
+        {
+        _uxgl_glUniformMatrix4fv(location, count, transpose, value);
+        }
+    }
 typedef void _uxgl_glUseProgram_t(u32 program);
 _uxgl_glUseProgram_t* _uxgl_glUseProgram;
 void glUseProgram(u32 program)
@@ -688,6 +727,19 @@ void glUseProgram(u32 program)
     if (_uxgl_glUseProgram != (_uxgl_glUseProgram_t*)0)
         {
         _uxgl_glUseProgram(program);
+        }
+    }
+typedef void _uxgl_glVertexAttribDivisor_t(u32 index, u32 divisor);
+_uxgl_glVertexAttribDivisor_t* _uxgl_glVertexAttribDivisor;
+void glVertexAttribDivisor(u32 index, u32 divisor)
+    {
+    if (_uxgl_glVertexAttribDivisor == (_uxgl_glVertexAttribDivisor_t*)0)
+        {
+        _uxgl_glVertexAttribDivisor = (_uxgl_glVertexAttribDivisor_t*)gDriver.glProc((u8*)"glVertexAttribDivisor");
+        }
+    if (_uxgl_glVertexAttribDivisor != (_uxgl_glVertexAttribDivisor_t*)0)
+        {
+        _uxgl_glVertexAttribDivisor(index, divisor);
         }
     }
 typedef void _uxgl_glVertexAttribPointer_t(u32 index, i32 size, u32 type, u8 normalized, i32 stride, pointer offset);
