@@ -97,6 +97,7 @@ class Parser
     Map*    _parAutoLabels;  // a lifted loop's file:line -> how many had it
     bool    _parAutoWantsRuntime; // --par-style=auto found a loop to wrap, but Par.xc was not imported
     bool    _parRuntimeHidden;    // a library keeps declarations of Par.xc to itself (#1823)
+    u32     _parAutoLitNext;      // parAutoLiteral: the token after the literal it read
     bool    _parMatMulSeen;       // a grid block may be a matrix product (parMayBeMatMul)
     bool    _secretSeen;          // a `secret:` declaration was parsed (#1605)
     u32 _tensorFileId;     // the file id of the `<tensor>` source (inTensorSource)
@@ -9883,31 +9884,63 @@ class Parser
     // The trips of the inner loop whose `for` is token i, when it is
     // `for (T v = lo; v < hi; v++)` (or `++v`) with literal bounds; -1 for
     // any other loop. As the reference.
+    // k past a cast to a one-word type there, else k. As the reference's
+    // parAutoPastCast:.
+    u32 parAutoPastCast(u32 k)
+    {
+        u16 t = parTokType(k + (u32)1);
+        if (parTokType(k) == (u16)tokLParen && parTokType(k + (u32)2) == (u16)tokRParen && t != (u16)tokIntLiteral
+            && t != (u16)tokEOF)
+            return k + (u32)3;
+        return k;
+    }
+
+    // The literal at k (past a cast): its value, with the token after it in
+    // _parAutoLitNext; -1 when there is none. As the reference's
+    // parAutoLiteral:value:next:.
+    i64 parAutoLiteral(u32 k)
+    {
+        k = parAutoPastCast(k);
+        if (parTokType(k) != (u16)tokIntLiteral) return (i64)-1;
+        _parAutoLitNext = k + (u32)1;
+        // From the text: a literal a #define put in has no value of its own.
+        return (i64)Parser.parLiteralValue(((Token*)_tokens.get(k)).value());
+    }
+
+    // The trips of the inner loop whose `for` is token i: literal bounds,
+    // each may be cast, and the step v++, ++v, v += 1 or v = v + 1 (#2235).
+    // As the reference.
     i64 parAutoInnerTrips(u32 i)
     {
         u32 k = i + (u32)1;
         if (parTokType(k) != (u16)tokLParen) return (i64)-1;
         k = k + (u32)1;
         if (parTokType(k) != (u16)tokIdentifier) k = k + (u32)1;
-        if (parTokType(k) != (u16)tokIdentifier || parTokType(k + (u32)1) != (u16)tokAssign
-            || parTokType(k + (u32)2) != (u16)tokIntLiteral || parTokType(k + (u32)3) != (u16)tokSemicolon)
-            return (i64)-1;
+        if (parTokType(k) != (u16)tokIdentifier || parTokType(k + (u32)1) != (u16)tokAssign) return (i64)-1;
         String* v = ((Token*)_tokens.get(k)).value();
-        // From the text: a literal a #define put in has no value of its own.
-        i64 lo = (i64)Parser.parLiteralValue(((Token*)_tokens.get(k + (u32)2)).value());
-        k = k + (u32)4;
+        i64 lo = parAutoLiteral(k + (u32)2);
+        if (lo < (i64)0 || parTokType(_parAutoLitNext) != (u16)tokSemicolon) return (i64)-1;
+        k = _parAutoLitNext + (u32)1;
         if (parTokType(k) != (u16)tokIdentifier || !((Token*)_tokens.get(k)).value().equals(v)
-            || parTokType(k + (u32)1) != (u16)tokLess || parTokType(k + (u32)2) != (u16)tokIntLiteral
-            || parTokType(k + (u32)3) != (u16)tokSemicolon)
-            return (i64)-1;
-        i64 hi = (i64)Parser.parLiteralValue(((Token*)_tokens.get(k + (u32)2)).value());
-        k = k + (u32)4;
-        bool post = parTokType(k) == (u16)tokIdentifier && parTokType(k + (u32)1) == (u16)tokPlusPlus;
-        bool pre = parTokType(k) == (u16)tokPlusPlus && parTokType(k + (u32)1) == (u16)tokIdentifier;
-        if (!post && !pre) return (i64)-1;
-        if (!((Token*)_tokens.get(post ? k : k + (u32)1)).value().equals(v) || parTokType(k + (u32)2) != (u16)tokRParen)
-            return (i64)-1;
-        if (lo < (i64)0 || hi < lo) return (i64)-1;
+            || parTokType(k + (u32)1) != (u16)tokLess) return (i64)-1;
+        i64 hi = parAutoLiteral(k + (u32)2);
+        if (hi < (i64)0 || parTokType(_parAutoLitNext) != (u16)tokSemicolon) return (i64)-1;
+        k = _parAutoLitNext + (u32)1;
+        u32 end = (u32)0;
+        bool isV = parTokType(k) == (u16)tokIdentifier && ((Token*)_tokens.get(k)).value().equals(v);
+        if (isV && parTokType(k + (u32)1) == (u16)tokPlusPlus)
+            end = k + (u32)2;
+        else if (parTokType(k) == (u16)tokPlusPlus && parTokType(k + (u32)1) == (u16)tokIdentifier
+                 && ((Token*)_tokens.get(k + (u32)1)).value().equals(v))
+            end = k + (u32)2;
+        else if (isV && parTokType(k + (u32)1) == (u16)tokPlusAssign && parAutoLiteral(k + (u32)2) == (i64)1)
+            end = _parAutoLitNext;
+        else if (isV && parTokType(k + (u32)1) == (u16)tokAssign && parTokType(k + (u32)2) == (u16)tokIdentifier
+                 && ((Token*)_tokens.get(k + (u32)2)).value().equals(v) && parTokType(k + (u32)3) == (u16)tokPlus
+                 && parAutoLiteral(k + (u32)4) == (i64)1)
+            end = _parAutoLitNext;
+        if (end == (u32)0 || parTokType(end) != (u16)tokRParen) return (i64)-1;
+        if (hi < lo) return (i64)-1;
         return hi - lo;
     }
 

@@ -6659,11 +6659,36 @@ static int64_t parAutoConst(XTASTNode* e)
     }
 
 // The trips of the inner loop whose `for` is token i, when it is
-// `for (T v = lo; v < hi; v++)` (or `++v`) with literal bounds; -1 for any
-// other loop. As the port.
+// `for (T v = lo; v < hi; step)` with literal bounds, each may be cast
+// (`(u32)16`), and the step `v++`, `++v`, `v += 1` or `v = v + 1` (the 1 may
+// be cast too); -1 for any other loop. A cast bound or a spelled-out step
+// was read as no bound at all, so a 16 by 16 nest in hot arithmetic became a
+// block (#2235: Ed25519 verified 3.7 times slower). As the port.
 - (XTTokenType)parAutoTokType:(NSUInteger)i
     {
     return i < _tokens.count ? _tokens[i].type : XTTokenEOF;
+    }
+// k past a cast to a one-word type (`(u32)`, a keyword or a name) there,
+// else k.
+- (NSUInteger)parAutoPastCast:(NSUInteger)k
+    {
+    XTTokenType t = [self parAutoTokType:k + 1];
+    if ([self parAutoTokType:k] == XTTokenLParen && [self parAutoTokType:k + 2] == XTTokenRParen && t != XTTokenIntLiteral &&
+        t != XTTokenEOF)
+        return k + 3;
+    return k;
+    }
+// The literal at k (past a cast), its value in *v and the token after it in
+// *next; NO when there is none.
+- (BOOL)parAutoLiteral:(NSUInteger)k value:(int64_t*)v next:(NSUInteger*)next
+    {
+    k = [self parAutoPastCast:k];
+    if ([self parAutoTokType:k] != XTTokenIntLiteral)
+        return NO;
+    // From the text: a literal a #define put in has no value of its own.
+    *v = (int64_t)strtoull(_tokens[k].value.UTF8String, NULL, 0);
+    *next = k + 1;
+    return YES;
     }
 - (int64_t)parAutoInnerTrips:(NSUInteger)i
     {
@@ -6673,24 +6698,35 @@ static int64_t parAutoConst(XTASTNode* e)
     k++;
     if ([self parAutoTokType:k] != XTTokenIdentifier)
         k++;
-    if ([self parAutoTokType:k] != XTTokenIdentifier || [self parAutoTokType:k + 1] != XTTokenAssign
-        || [self parAutoTokType:k + 2] != XTTokenIntLiteral || [self parAutoTokType:k + 3] != XTTokenSemicolon)
+    if ([self parAutoTokType:k] != XTTokenIdentifier || [self parAutoTokType:k + 1] != XTTokenAssign)
         return -1;
     NSString* v = _tokens[k].value;
-    // From the text: a literal a #define put in has no value of its own.
-    int64_t lo = (int64_t)strtoull(_tokens[k + 2].value.UTF8String, NULL, 0);
-    k += 4;
-    if ([self parAutoTokType:k] != XTTokenIdentifier || ![_tokens[k].value isEqualToString:v]
-        || [self parAutoTokType:k + 1] != XTTokenLess || [self parAutoTokType:k + 2] != XTTokenIntLiteral
-        || [self parAutoTokType:k + 3] != XTTokenSemicolon)
+    int64_t lo = 0, hi = 0, one = 0;
+    NSUInteger at = 0;
+    if (![self parAutoLiteral:k + 2 value:&lo next:&at] || [self parAutoTokType:at] != XTTokenSemicolon)
         return -1;
-    int64_t hi = (int64_t)strtoull(_tokens[k + 2].value.UTF8String, NULL, 0);
-    k += 4;
-    BOOL post = [self parAutoTokType:k] == XTTokenIdentifier && [self parAutoTokType:k + 1] == XTTokenPlusPlus;
-    BOOL pre = [self parAutoTokType:k] == XTTokenPlusPlus && [self parAutoTokType:k + 1] == XTTokenIdentifier;
-    if (!post && !pre)
+    k = at + 1;
+    if ([self parAutoTokType:k] != XTTokenIdentifier || ![_tokens[k].value isEqualToString:v] ||
+        [self parAutoTokType:k + 1] != XTTokenLess || ![self parAutoLiteral:k + 2 value:&hi next:&at] ||
+        [self parAutoTokType:at] != XTTokenSemicolon)
         return -1;
-    if (![_tokens[post ? k : k + 1].value isEqualToString:v] || [self parAutoTokType:k + 2] != XTTokenRParen)
+    k = at + 1;
+    NSUInteger end = 0;
+    if ([self parAutoTokType:k] == XTTokenIdentifier && [self parAutoTokType:k + 1] == XTTokenPlusPlus &&
+        [_tokens[k].value isEqualToString:v])
+        end = k + 2;
+    else if ([self parAutoTokType:k] == XTTokenPlusPlus && [self parAutoTokType:k + 1] == XTTokenIdentifier &&
+             [_tokens[k + 1].value isEqualToString:v])
+        end = k + 2;
+    else if ([self parAutoTokType:k] == XTTokenIdentifier && [_tokens[k].value isEqualToString:v] &&
+             [self parAutoTokType:k + 1] == XTTokenPlusAssign && [self parAutoLiteral:k + 2 value:&one next:&at] && one == 1)
+        end = at;
+    else if ([self parAutoTokType:k] == XTTokenIdentifier && [_tokens[k].value isEqualToString:v] &&
+             [self parAutoTokType:k + 1] == XTTokenAssign && [self parAutoTokType:k + 2] == XTTokenIdentifier &&
+             [_tokens[k + 2].value isEqualToString:v] && [self parAutoTokType:k + 3] == XTTokenPlus &&
+             [self parAutoLiteral:k + 4 value:&one next:&at] && one == 1)
+        end = at;
+    if (!end || [self parAutoTokType:end] != XTTokenRParen)
         return -1;
     if (lo < 0 || hi < lo)
         return -1;
