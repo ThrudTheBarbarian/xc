@@ -99,6 +99,7 @@ static const uint32_t kExit = 0xffffffffu;
 @property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* cache;
 @property(nonatomic) BOOL usesInt64;
 @property(nonatomic) BOOL usesFloat64;
+@property(nonatomic) BOOL usesFloat32;
 @property(nonatomic) BOOL uses8BitStorage;                  // a byte array is a buffer of 8-bit integers
 @property(nonatomic) BOOL denorm;                           // an accuracy block: keep float subnormals (#2107)
 @property(nonatomic) uint32_t glsl;                         // the GLSL.std.450 import, 0 until used
@@ -204,6 +205,8 @@ static NSArray<NSNumber*>* spvString(NSString* s)
     {
     if (w == 64)
         self.usesFloat64 = YES;
+    if (w == 32)
+        self.usesFloat32 = YES;
     return [self cached:[NSString stringWithFormat:@"f%u", w] op:SpvOpTypeFloat words:@[ @(w) ] resultFirst:YES];
     }
 
@@ -3498,18 +3501,9 @@ static BOOL spvArrTg(NSString* w)
         [fep addObjectsFromArray:shVars];
         spvOp(m.head, SpvOpEntryPoint, fep);
         }
-    // An accuracy block keeps subnormals on every Vulkan device (#2107):
-    // without DenormPreserve the NVIDIA driver flushes them to zero.
-    m.denorm = !self.fast;
     spvOp(m.head, SpvOpExecutionMode, @[ @(mainId), @17, @256, @1, @1 ]);   // LocalSize 256 1 1 (header wg=256)
     if (devred)
         spvOp(m.head, SpvOpExecutionMode, @[ @(foldId), @17, @256, @1, @1 ]);
-    if (!self.fast)
-        {
-        spvOp(m.head, SpvOpExecutionMode, @[ @(mainId), @(SpvExecutionModeDenormPreserve), @32 ]);
-        if (devred)
-            spvOp(m.head, SpvOpExecutionMode, @[ @(foldId), @(SpvExecutionModeDenormPreserve), @32 ]);
-        }
     // The kernel function goes after its helpers (already in funcs).
     [m.funcs addObjectsFromArray:header];
     [self spvFinish:self.sf into:m.funcs];
@@ -3637,6 +3631,23 @@ static BOOL spvArrTg(NSString* w)
         [self spvFinish:self.sf into:m.funcs];
         }
 
+    // An accuracy block keeps subnormals on every Vulkan device (#2107,
+    // #2118 part 4): without DenormPreserve the NVIDIA driver flushes them to
+    // zero, and with it keeps them (measured on an RTX 3090, which reports
+    // shaderDenormPreserveFloat32 false all the same). Only a kernel that
+    // computes in float or double asks; one computing in a pack keeps them in
+    // integer arithmetic already (keepSubnormals).
+    if (!self.fast && ![XTIRParMSL keepSubnormals] && (m.usesFloat32 || m.usesFloat64))
+        {
+        m.denorm = YES;
+        for (NSNumber* ep in foldId ? @[ @(mainId), @(foldId) ] : @[ @(mainId) ])
+            {
+            if (m.usesFloat32)
+                spvOp(m.head, SpvOpExecutionMode, @[ ep, @(SpvExecutionModeDenormPreserve), @32 ]);
+            if (m.usesFloat64)
+                spvOp(m.head, SpvOpExecutionMode, @[ ep, @(SpvExecutionModeDenormPreserve), @64 ]);
+            }
+        }
     NSData* words = [m words];
     if (devred)
         [meta appendString:tree ? @" devred devlast goff tree" : @" devred devlast goff"];

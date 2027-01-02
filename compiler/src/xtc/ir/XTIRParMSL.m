@@ -1860,9 +1860,51 @@ static NSString* intrinsicFor(NSString* callee)
     return map[m];
     }
 
+// Whether t is f32 or a vector of f32 lanes.
+static BOOL mslIsF32(XTIRType* _Nullable t)
+    {
+    return t && (t.kind == XTIRTypeKindF32 || (t.kind == XTIRTypeKindVec && t.pointeeType.kind == XTIRTypeKindF32));
+    }
+
+// Whether i computes on f32 values in a way an Apple GPU flushes below the
+// normal range: arithmetic, a comparison, a square root, or a call that takes
+// or gives one (#2118 part 4). Loads, stores, copies, selects and the
+// conversions from integers keep the bits.
+- (BOOL)flushes:(XTIRInsn*)i
+    {
+    switch (i.opcode)
+        {
+    case XTIROpFAdd: case XTIROpFSub: case XTIROpFMul: case XTIROpFDiv: case XTIROpFNeg: case XTIROpFCmp:
+    case XTIROpFSqrt: case XTIROpCall:
+    case XTIROpVAdd: case XTIROpVSub: case XTIROpVMul: case XTIROpVDiv: case XTIROpVFCmp: case XTIROpVSqrt:
+    case XTIROpVReduceAdd: case XTIROpVMax: case XTIROpVMin: case XTIROpVReduceMax: case XTIROpVReduceMin:
+        break;
+    default:
+        return NO;
+        }
+    if (mslIsF32(i.result.type))
+        return YES;
+    for (XTIROperand* o in i.operands)
+        if ((o.kind == XTIROperandKindUse && mslIsF32([self typeOf:o.valueId])) ||
+            (o.kind == XTIROperandKindImmF && mslIsF32(o.type)))
+            return YES;
+    return NO;
+    }
+
 - (nullable NSString*)statement:(XTIRInsn*)i
     {
     XTIRType* rt = i.result.type;
+    // An Apple GPU flushes float subnormals to zero, as values it reads, makes
+    // and passes on, even in the safe maths mode (measured on an M4 Max): a
+    // block whose goal is accuracy and that computes in float stays on the
+    // CPU (#2118 part 4). One computing in a pack already keeps them
+    // (setKeepSubnormals:, ParSoftFloat.xc).
+    if (!self.fast && !self.helperMode && ![XTIRParMSL keepSubnormals] && [self flushes:i])
+        {
+        [self because:@"it computes in float, and an Apple GPU flushes float values below the normal range to zero, "
+                      @"and the block's goal is accuracy"];
+        return nil;
+        }
     NSString* r = i.result ? [self name:i.result.valueId] : nil;
     // An array reduction's update (arrayCheck): its load and operation print
     // as nothing, its store as one atomic.
