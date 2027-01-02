@@ -39,6 +39,32 @@ u32 brk(u32 n)
     }
     return seen;
 }
+u32* gLeak4;
+// Read back inside the function, after the inner scope has ended but before
+// the function returns and its frame is zeroed (#2234): zero only if the
+// scalar's scope-exit store survived the optimiser.
+u32 inner(void)
+{
+    u32* p = (u32*)0;
+    {
+        secret: u32 t = 77;
+        p = &t;
+        gLeak4 = p;
+    }
+    return declassify(*p);
+}
+// The same for an inner scope of a :constantTime function: the loop body's
+// scalar wipe must survive at -O3, not wait for the frame zeroing at return.
+u32 ctInner(secret: u32 k) : constantTime
+{
+    u32* p = (u32*)0;
+    for (u32 i = 0; i < 3; i++)
+    {
+        secret: u32 t = k + i;
+        p = &t;
+    }
+    return declassify(*p);
+}
 i32 main(void)
 {
     fill();
@@ -50,6 +76,8 @@ i32 main(void)
     u32 p = *gLeak2;
     u32 b = brk(5);
     u32 t = *gLeak3;
-    Stdio.printf("key bytes left %u, early %u, pin left %u, break %u left %u\n", nz, r, p, b, t);
+    u32 w = inner();
+    u32 c = ctInner(4);
+    Stdio.printf("key bytes left %u, early %u, pin left %u, break %u left %u, inner left %u, ct inner left %u\n", nz, r, p, b, t, w, c);
     return 0;
 }

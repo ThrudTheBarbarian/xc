@@ -513,6 +513,7 @@ class ClassInfo
     // unchanged.
     bool _debugInfo;
     bool _largeData;  // x86-64 Linux: a global array may pass 4 GB (#646)
+    bool _frameScrub; // the target zeroes a function's frame before it returns (#1605): all but xt6502
     bool _dbgPin;           // -g pins each plain local in a slot for the debugger; IR Propose's report keeps lines but not that
     bool _threadSafeStatics;
     // The state this unit shares with another image (#1696): bound to a
@@ -1321,6 +1322,10 @@ class ClassInfo
     void setLargeData(bool b)
         {
         _largeData = b;
+        }
+    void setFrameScrub(bool b)
+        {
+        _frameScrub = b;
         }
     // Over 4 GB, an array is a zero-filled global's only, and only where the
     // target lays such data out (x86-64 Linux, #646): a local or an
@@ -19423,14 +19428,63 @@ class ClassInfo
         _fn.setScrubFrame(true);
         }
 
-    // The wipes of scope si's secrets, last-declared first: Memory.wipe(&x,
-    // sizeof x), a `:constantTime` function the optimiser neither inlines
-    // into ordinary code nor removes. After the scope's releases (a secret
-    // object pointer is released through its slot first), before its names
-    // unshadow. As the reference's emitSecretWipesForFrame:.
+    // Whether an IR type is a scalar slot: an integer, a bool, a float or a
+    // pointer (not an aggregate). As the reference's kind test.
+    bool isScalarIr(String* t)
+        {
+        if (t == 0)
+            return false;
+        return isFloatIr(t) || isPtrIr(t)
+               || isName(t, "U8") || isName(t, "I8") || isName(t, "U16") || isName(t, "I16")
+               || isName(t, "U32") || isName(t, "I32") || isName(t, "U64") || isName(t, "I64")
+               || isName(t, "Bool");
+        }
+
+    // A secret scalar's slot zeroed by one volatile store of the slot's width
+    // (#2234). The volatile flag keeps it from dead-store removal in an
+    // ordinary function; a `:constantTime` one keeps it anyway. As the
+    // reference's emitStoreVolatileRaw:value:.
+    void emitSecretWipeScalar(IRValue* addr, String* vt)
+        {
+        IRValue* z = (IRValue*)0;
+        if (isPtrIr(vt))
+            z = nullPtrOf(vt);
+        else if (isFloatIr(vt))
+            {
+            Array* zo = new Array();
+            zo.add((Object*)IROperand.immF(String.withCString("0000000000000000"), vt));
+            z = emit(String.withCString("Const"), vt, zo);
+            }
+        else
+            z = constOfIr((i64)0, vt);
+        IRInsn* st = IRInsn.with(String.withCString("StoreVolatile"));
+        IRValue* nextMem = new IRValue(String.withCString("Mem"));
+        st.setMemRes(nextMem);
+        st.add(IROperand.useVal(addr));
+        st.add(IROperand.useVal(z));
+        st.add(IROperand.useVal(_mem));
+        _blk.add(st);
+        _mem = nextMem;
+        }
+
+    // The wipes of scope si's secrets, last-declared first: a scalar's slot
+    // gets a single volatile zero store, an array's or a struct's a call to
+    // Memory.wipe(&x, sizeof x), a `:constantTime` function the optimiser
+    // neither inlines into ordinary code nor removes (#2234). After the
+    // scope's releases (a secret object pointer is released through its slot
+    // first), before its names unshadow. As the reference's
+    // emitSecretWipesForFrame:.
+    //
+    // The outermost frame (scope 0: the function's own, the body merged into
+    // it by noteSecret) of a `:constantTime` function is skipped on a target
+    // that scrubs frames: the frame scrub at its return zeroes the same bytes
+    // (part 2b). Inner scopes end before that and keep their wipes, and
+    // xt6502, which has no frame scrub, keeps them all.
     void emitSecretWipes(u32 si)
         {
         if (si >= _secretScopes.count())
+            return;
+        if (si == (u32)0 && _frameScrub && _fn != (IRFunc*)0 && _fn.constantTime())
             return;
         Array* list = (Array*)_secretScopes.get(si);
         for (u32 i = list.count(); i > (u32)0; i = i - (u32)1)
@@ -19442,6 +19496,14 @@ class ClassInfo
             if (p == 0 || w == (u32)0)
                 continue;
             IRValue* addr = pinAddrNamed(p, name);
+            // A scalar slot (an integer, a bool, a float, a pointer) is one
+            // store of its own width: the slot holds the value and nothing
+            // else. As the reference.
+            if (isScalarIr(p.ty()))
+                {
+                emitSecretWipeScalar(addr, p.ty());
+                continue;
+                }
             Array* co = new Array();
             co.add((Object*)IROperand.immI((i32)w, String.withCString("U64")));
             IRValue* n = emit(String.withCString("Const"), String.withCString("U64"), co);

@@ -22,6 +22,17 @@ Everything since 1.1.
 
 ### Changed
 
+- **Clearing `secret:` locals costs less** (#2234). A scalar `secret:` local
+  (an integer, a bool, a float or a pointer) is now cleared by one store of
+  its width instead of a byte-at-a-time call, and a larger one by a
+  `Memory.wipe` that clears eight bytes at a time on arm64, x86-64 and
+  wasm32 and a byte at a time on the other targets. In a `:constantTime`
+  function the outermost scope's secrets are left to the frame zeroing
+  before each return on every target that has one; xt6502, which has none,
+  still wipes every scope, and a scope that ends inside a constant-time
+  function wipes when it ends as before. `Ed25519.sign` on a 64-byte
+  message takes 3.2 ms on arm64 macOS, from 4.9 ms.
+
 - **No module needs a load-time constructor for its class names.** The
   table `Object.newInstanceOfClass` looks a name up in (#2148) held the names
   as an array of string pointers and the classes' factories as an array of

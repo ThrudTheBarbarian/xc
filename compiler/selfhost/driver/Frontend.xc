@@ -2302,6 +2302,10 @@ class FeOptions
                                || (kr.cpu().equals(String.withCString("arm64"))
                                    && (kr.os().equals(String.withCString("android")) || kr.os().equals(String.withCString("macos"))
                                        || kr.os().equals(String.withCString("ios"))))));
+        // A function's frame is zeroed before it returns (#1605, part 2b) on
+        // every target but xt6502, which has no frame to zero. As the
+        // reference.
+        lower.setFrameScrub(kr != (TargetRow*)0 && !kr.cpu().equals(String.withCString("6502")));
         lower.setVtable(sema.vtable());
         if (bindBodies.count() > (u32)0)
             bindStdClasses(program, bindBodies, bindPkg);
