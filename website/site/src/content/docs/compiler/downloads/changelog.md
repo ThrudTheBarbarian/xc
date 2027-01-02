@@ -350,7 +350,9 @@ Everything since 1.1.
   (Linux, static or dynamic), win64, wasm32 and arm9; xt6502 and Atari ST
   keep their size-first versions. No fused multiply-add, and the `float`
   routines return the same bits with subnormals flushed to zero in
-  arithmetic. They are FreeBSD's fdlibm routines ported to xc; see
+  arithmetic. In a `par` block with `:goal(accuracy)` they are printed as GPU
+  helpers, so `float` gives the same bits on Metal, CUDA, Vulkan and WebGPU
+  and `double` on CUDA. They are FreeBSD's fdlibm routines ported to xc; see
   [Math](/compiler/api/math/#where-the-results-come-from).
 - **Plugins by protocol version (`protocol/1`), with `:ipc` protocols**
   (#1860). A bundle built from `:ipc` protocols exports the boundary entry

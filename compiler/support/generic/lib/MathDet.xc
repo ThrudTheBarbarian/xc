@@ -1002,8 +1002,8 @@ double xcFdetPow64(double x, double y)
 //     subnormal inputs out of arithmetic, as the routines above do.
 //
 // The tables are read-only and under 1 KB: eight 32-bit words of 2/pi for
-// the float Payne-Hanek reduction, fdlibm's PIo2 chunks and 66 24-bit words
-// of 2/pi for the double one.
+// the float Payne-Hanek reduction and 66 24-bit words of 2/pi for the double
+// one.
 
 // 2/pi in eight 32-bit words for the float Payne-Hanek reduction of large
 // arguments: word k holds bits 32k+1 .. 32k+32 after the binary point.
@@ -1027,13 +1027,21 @@ u32 xcSfDetTwoOverPi64[66] = {
     (u32)0x4D7327, (u32)0x310606, (u32)0x1556CA, (u32)0x73A8C9, (u32)0x60E27B, (u32)0xC08C6B,
     };
 
-// PIo2 of k_rem_pio2.c.
-double xcSfDetPio2Table64[8] = {
-    1.57079625129699707031e+00d, 7.54978941586159635335e-08d,
-    5.39030252995776476554e-15d, 3.28200341580791294123e-22d,
-    1.27065575308067607349e-29d, 1.22933308981111328932e-36d,
-    2.73370053816464559624e-44d, 2.16741683877804819444e-51d,
-    };
+// PIo2 words 0..4 of k_rem_pio2.c (the prec = 1 kernel uses no more): a
+// function returning double literals, so the CUDA helper needs no table of
+// doubles (a GPU helper's read-only tables are 32-bit integers or floats).
+double xcSfDetPio2Word64(i32 k)
+    {
+    if (k == 0)
+        return 1.57079625129699707031e+00d;
+    if (k == 1)
+        return 7.54978941586159635335e-08d;
+    if (k == 2)
+        return 5.39030252995776476554e-15d;
+    if (k == 3)
+        return 3.28200341580791294123e-22d;
+    return 1.27065575308067607349e-29d;
+    }
 
 // -x by its sign bit: a negation of a subnormal or zero is a bit flip, not
 // arithmetic a GPU might flush.
@@ -1720,8 +1728,8 @@ float xcSfDetAtan32(float x)
     float S = s1 + s2;
     if (id < 0)
         return x - x * S;
-    float hi;
-    float lo;
+    float hi = 0.0f;
+    float lo = 0.0f;
     if (id == 0)
         {
         hi = 4.6364760399e-01f;
@@ -1799,8 +1807,8 @@ float xcSfDetAtanCore32(float x, float corrIn, float oh, float ol)
     if (ix >= (u32)0x3EE00000)              // |x| >= 0.4375
         {
         float ax = xcF32FromBits(ix);
-        float num;
-        float den;
+        float num = 0.0f;
+        float den = 0.0f;
         if (ix < (u32)0x3F980000)           // |x| < 1.1875
             {
             if (ix < (u32)0x3F300000)
@@ -1857,8 +1865,8 @@ float xcSfDetAtanCore32(float x, float corrIn, float oh, float ol)
         float he = (s0 - (hs - hb)) + (s - hb);
         return hs + ((he + e0) + smallP);
         }
-    float hi;
-    float lo;
+    float hi = 0.0f;
+    float lo = 0.0f;
     if (id == 0)
         {
         hi = 4.6364760399e-01f;
@@ -2020,7 +2028,7 @@ float xcFdetAtan2(float y, float x)
     u32 bx = xcF32Bits(x);
     i32 ey = (i32)((by >> (u32)23) & (u32)0xFF);
     i32 ex = (i32)((bx >> (u32)23) & (u32)0xFF);
-    float q;
+    float q = 0.0f;
     if (ey >= 16 && ex >= 16 && ey - ex >= (i32)-125)
         q = y / x;
     else
@@ -2305,7 +2313,7 @@ double xcSfDetSinCosLarge64(double x, i32 wantCos)
                 i32 k = 0;
                 while (k <= jp && k <= jz - i)
                     {
-                    fw = fw + xcSfDetPio2Table64[k] * q[i + k];
+                    fw = fw + xcSfDetPio2Word64(k) * q[i + k];
                     k = k + 1;
                     }
                 fq[jz - i] = fw;
@@ -2499,8 +2507,8 @@ double xcSfDetAtan64(double x)
     double S = s1 + s2;
     if (id < 0)
         return x - x * S;
-    double hi;
-    double lo;
+    double hi = 0.0d;
+    double lo = 0.0d;
     if (id == 0)
         {
         hi = 4.63647609000806093515e-01d;
@@ -2579,8 +2587,8 @@ double xcSfDetAtanCore64(double x, double corrIn, double oh, double ol)
     if (ix >= (u32)0x3FDC0000)              // |x| >= 0.4375
         {
         double ax = xcSf64FromBits(((u64)ix << (u64)32) | (u64)lx);
-        double num;
-        double den;
+        double num = 0.0d;
+        double den = 0.0d;
         if (ix < (u32)0x3FF30000)           // |x| < 1.1875
             {
             if (ix < (u32)0x3FE60000)
@@ -2637,8 +2645,8 @@ double xcSfDetAtanCore64(double x, double corrIn, double oh, double ol)
         double he = (s0 - (hs - hb)) + (s - hb);
         return hs + ((he + e0) + smallP);
         }
-    double hi;
-    double lo;
+    double hi = 0.0d;
+    double lo = 0.0d;
     if (id == 0)
         {
         hi = 4.63647609000806093515e-01d;

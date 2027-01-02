@@ -77,6 +77,7 @@ static inline uint64_t parTableBits(XTIRSymbol* g, uint64_t index, uint32_t widt
 @property(nonatomic) NSMutableDictionary<NSString*, NSNumber*>* blockIndex;
 @property(nonatomic) NSMutableDictionary<NSNumber*, NSNumber*>* ordinal; // value -> its name's number
 @property(nonatomic) BOOL failed;
+@property(nonatomic) BOOL allowF64Locals;   // PTX prints a helper's local double arrays
 // Structured control flow (planStructure).
 @property(nonatomic) NSArray<NSArray<NSNumber*>*>* succ;
 @property(nonatomic) NSArray<NSNumber*>* rpoIndex;
