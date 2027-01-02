@@ -4991,6 +4991,7 @@ class Parser
         Array* items = new Array();
         Array* after = new Array();
         String* next = sig;
+        u32 runEnd = _pos;
         while (next != (String*)0) {
             Token* at = cur();
             _tRegionBusy = true;
@@ -5011,10 +5012,29 @@ class Parser
                 break;
             }
             items.add((Object*)item);
+            runEnd = _pos;
             // Only a list's statement joins the next. As the reference.
             next = join ? tensorRegionAt(cur()) : (String*)0;
         }
         if (items.count() == (u32)0) return after.count() > (u32)0 ? (Node*)after.get((u32)0) : (Node*)0;
+        // A new tensor a later statement of the run reads and nothing after
+        // the run names is dead once the loop has read it (#2116 step 4).
+        // As the reference.
+        if (items.count() > (u32)1)
+            for (u32 j = (u32)0; j + (u32)1 < items.count(); j = j + (u32)1) {
+                Node* d = (Node*)Parser.tkRegionKey((Map*)items.get(j), "decl");
+                if (d == (Node*)0) continue;
+                bool read = false;
+                for (u32 q = j + (u32)1; q < items.count() && !read; q = q + (u32)1) {
+                    Array* lv = (Array*)Parser.tkRegionKey((Map*)items.get(q), "leaves");
+                    for (u32 k = (u32)0; k < lv.count(); k = k + (u32)1) {
+                        Node* lf = (Node*)lv.get(k);
+                        if (lf.kind() == (u16)nkIdent && lf.name() != (String*)0 && lf.name().equals(d.name())) read = true;
+                    }
+                }
+                if (read && !tensorRegionNamed(d.name(), runEnd))
+                    ((Map*)items.get(j)).set((Hashable*)String.withCString("dead"), (Object*)Number.withI64((i64)1));
+            }
         Node* region = tensorRegionBuild(items);
         if (after.count() == (u32)0) return region;
         Node* both = Node.with((u16)nkBlock);
@@ -5072,6 +5092,23 @@ class Parser
         if (dest != (Node*)0) m.set((Hashable*)String.withCString("dest"), (Object*)dest);
         if (decl != (Node*)0) m.set((Hashable*)String.withCString("decl"), (Object*)decl);
         return m;
+    }
+
+    // Whether name is a token from `from` to the `}` closing the block the
+    // parse is in. As the reference's tensorRegionNamed:from:.
+    bool tensorRegionNamed(String* name, u32 from)
+    {
+        i32 depth = 0;
+        for (u32 i = from; i < _tokens.count(); i = i + (u32)1) {
+            Token* t = (Token*)_tokens.get(i);
+            u16 ty = t.type();
+            if (ty == (u16)tokLBrace) depth = depth + 1;
+            else if (ty == (u16)tokRBrace) {
+                if (depth == 0) return false;
+                depth = depth - 1;
+            } else if (ty == (u16)tokIdentifier && t.value().equals(name)) return true;
+        }
+        return false;
     }
 
     // As the reference's tensorRegionJoins:first:.
@@ -5349,9 +5386,11 @@ class Parser
             if (flat.byteLength() > (u32)0) flat.appendCString(" && ");
             flat.append(String.withFormat("(%s)", f.cString()));
             if (decl != (Node*)0) decls.append(String.withFormat("%s %s;\n", dc.cString(), decl.name().cString()));
-            if (!set) setup.append(String.withFormat("%s = %s_make(%s);\n", decl.name().cString(), dc.cString(), dims.cString()));
-            setup.append(String.withFormat("%s rb%lu = (%s)%s._storage.data;\nu64 ro%lu = %s._offset;\n", P.cString(), j, P.cString(), dn.cString(),
-                                           j, dn.cString()));
+            bool dead = Parser.tkRegionKey(it, "dead") != (Object*)0;
+            if (!set && !dead) setup.append(String.withFormat("%s = %s_make(%s);\n", decl.name().cString(), dc.cString(), dims.cString()));
+            if (!dead)
+                setup.append(String.withFormat("%s rb%lu = (%s)%s._storage.data;\nu64 ro%lu = %s._offset;\n", P.cString(), j, P.cString(), dn.cString(),
+                                               j, dn.cString()));
             for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
                 if (Parser._same((String*)kind.get(k), "s")) {
                     setup.append(String.withFormat("%s v%lu = __rg%lu;\n", Parser.tensorElemSource((String*)elem.get(k)).cString(), off + k, off + k));
@@ -5375,7 +5414,9 @@ class Parser
                 lets = lets.replacing(read, with);
                 value = value.replacing(read, with);
             }
-            if (fused)
+            if (fused && dead)
+                body.append(String.withFormat("%s%s t%lu = %s;\n", lets.cString(), Parser.tensorElemSource(er).cString(), j, value.cString()));
+            else if (fused)
                 body.append(String.withFormat("%s%s t%lu = %s;\nrb%lu[ro%lu + i] = t%lu;\n", lets.cString(), Parser.tensorElemSource(er).cString(), j,
                                               value.cString(), j, j, j));
             else
