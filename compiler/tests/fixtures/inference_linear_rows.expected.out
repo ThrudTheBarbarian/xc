@@ -1,0 +1,3 @@
+f32 1 to 15 rows: 0 differ from the lanes; 16 to 64 rows: 0 differ from the order, matrix path as expected
+bf16 1 to 15 rows: 0 differ from the lanes; 16 to 64 rows: 0 differ from the order, matrix path as expected
+f16 1 to 15 rows: 0 differ from the lanes; 16 to 64 rows: 0 differ from the order, matrix path as expected

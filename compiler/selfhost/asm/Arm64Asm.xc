@@ -2106,6 +2106,27 @@ class Arm64Asm
                 return (u32)$04209C00 | ((tsz >> (u32)5) << (u32)22) | (((tsz >> (u32)3) & (u32)3) << (u32)19) | ((tsz & (u32)7) << (u32)16)
                      | (zn.a() << (u32)5) | z0.a();
             }
+            // lsr Zd.T, Zn.T, #shift (unpredicated, 1..element bits)
+            if (mc == a64Lsr && firstZ && ops.count() == 3 && opAt(ops, 2).hasPrefix(String.withCString("#"))) {
+                SmeRef* zn = smeZReg(opAt(ops, (u32)1));
+                U64* v = parseImm(opAt(ops, (u32)2));
+                if (!zn.ok() || zn.b() != z0.b() || !_immOk || v.hi() != (u32)0 || v.lo() < (u32)1 || v.lo() > ((u32)8 << z0.b()))
+                    return smeBad(mn, String.withCString("bad vector operands"));
+                u32 tsz = ((u32)16 << z0.b()) - v.lo();  // tszh:tszl:imm3 = twice the element size - shift
+                _hit = true;
+                return (u32)$04209400 | ((tsz >> (u32)5) << (u32)22) | (((tsz >> (u32)3) & (u32)3) << (u32)19) | ((tsz & (u32)7) << (u32)16)
+                     | (zn.a() << (u32)5) | z0.a();
+            }
+            // fcvt Zd.S, Pg/m, Zn.H (the half in the low half of each word, widened)
+            if (mc == a64Fcvt && firstZ && ops.count() == 3) {
+                SmeRef* pg = smePReg(opAt(ops, (u32)1));
+                SmeRef* zn = smeZReg(opAt(ops, (u32)2));
+                if (z0.b() != (u32)2 || !pg.ok() || pg.a() > (u32)7 || !opAt(ops, (u32)1).lowercased().hasSuffix(String.withCString("/m"))
+                    || !zn.ok() || zn.b() != (u32)1)
+                    return smeBad(mn, String.withCString("bad vector operands"));
+                _hit = true;
+                return (u32)$6589A000 | (pg.a() << (u32)10) | (zn.a() << (u32)5) | z0.a();
+            }
             // smax/smin Zdn.T, Pg/m, Zdn.T, Zm.T (umax is above, with the NaN scan's forms)
             bool isSmax = mc == a64Smax;
             if ((isSmax || mc == a64Smin) && firstZ && ops.count() == 4) {
