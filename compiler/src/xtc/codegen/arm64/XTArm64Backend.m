@@ -3195,12 +3195,16 @@ static NSMutableArray<NSDictionary *> *sArm64MSFns = nil;
             // recoverable from the frame chain (the callee-save area of any
             // frame inside this one holds it), which is the only way arguments
             // are ever visible here — the allocator homes essentially every
-            // parameter in a register and spills none.
+            // parameter in a register and spills none. A float home is in the
+            // d bank, numbered from 64 as in the saved list below; a float
+            // parameter can be homed outside a loop too.
             NSUInteger regNo = NSUIntegerMax;
             if (inReg) {
                 NSString *rn = ctx.homeReg[@(p)];
                 if ([rn hasPrefix:@"x"] || [rn hasPrefix:@"w"])
                     regNo = (NSUInteger)[[rn substringFromIndex:1] integerValue];
+                else if ([rn hasPrefix:@"d"])
+                    regNo = (NSUInteger)[[rn substringFromIndex:1] integerValue] + 64;
             }
             [ps addObject:@{ @"off": @(inReg ? NSUIntegerMax : off),
                              @"kw":  @((kind << 8) | (width & 0xFF)),
