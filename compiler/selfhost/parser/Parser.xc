@@ -115,6 +115,17 @@ class Parser
     u32     _tensorSetAt;    // parTensorSets: the token after the declaration's `=`
     Array*  _tensorErrors;   // the tensor checks' errors, message then position token, reported after the parse
     Array*  _tensorKernels;  // the kernels of the unit's tensor expressions, as sema asked for them (signatures)
+    Array*  _tensorRegions;  // #2116: the statements to write as regions (file id, line, column, signature)
+    Map*    _tRegionSites;   // _tensorRegions by site, made on first use
+    bool    _tRegionBusy;    // parsing a region's statement or text: no region inside it
+    u32     _tRegionCount;   // the next region's number, for its own names
+    u32     _tkRegionPos;    // the walk's place in the signature (tkRegionWalk)
+    String* _tkRegionValue;  // tensorRegionSetup's results: the flat element,
+    String* _tkRegionLets;   // the locals it reads,
+    String* _tkRegionEr;     // the result's element,
+    String* _tkRegionDc;     // the result's class,
+    bool    _tkRegionSet;    // whether it writes into a destination,
+    String* _tkRegionSig;    // and the signature
     u32     _tensorMxViews;  // 4 when the unit calls transpose(), 8 when it calls permute(…): an mx class's views
     // A kernel being written (tensorKernelSource): its tokens and operands,
     // the place in the tree, the rank, the destination's element type, the
@@ -3871,6 +3882,7 @@ class Parser
     // signature's grammar is the reference's (XTParser+TensorKernels.m), and
     // the text written is the same, text for text.
     void setTensorKernels(Array* a) { _tensorKernels = a; }
+    void setTensorRegions(Array* a) { _tensorRegions = a; _tRegionSites = (Map*)0; }
 
     // A pointer to elements of e, as a field or local is declared.
     static String* tkPtr(String* e)
@@ -4908,6 +4920,572 @@ class Parser
         }
         s.append(String.withFormat("__tkm_%s(%s, total, flat, serial);\n%s}\n", h.cString(), args.cString(), set ? "" : "return d;\n"));
         return s;
+    }
+
+    // ── #2116: an element-wise tensor statement written at its site as a
+    // region. As the reference's XTParser+TensorRegions.m (which explains).
+
+    // The binary operator a signature token's head names, or "" for none.
+    static bool tkRegionBinary(String* op)
+    {
+        return Parser._same(op, "+") || Parser._same(op, "-") || Parser._same(op, "*") || Parser._same(op, "/") || Parser._same(op, "%")
+               || Parser._same(op, "<") || Parser._same(op, "<=") || Parser._same(op, ">") || Parser._same(op, ">=") || Parser._same(op, "==")
+               || Parser._same(op, "!=");
+    }
+
+    // Walks n alongside the signature's tokens from _tkRegionPos, collecting
+    // the leaves in order. Whether the value is the signature's tree.
+    bool tkRegionWalk(Node* n, Array* tk, Array* leaves)
+    {
+        if (n == (Node*)0 || _tkRegionPos >= tk.count()) return false;
+        String* t = (String*)tk.get(_tkRegionPos);
+        _tkRegionPos = _tkRegionPos + (u32)1;
+        if (t.hasPrefix(String.withCString("t:")) || t.hasPrefix(String.withCString("s:"))) {
+            leaves.add((Object*)n);
+            return true;
+        }
+        if (t.hasPrefix(String.withCString("u:"))) return n.kind() == (u16)nkIdent;
+        Array* parts = t.splitOnByte((u8)':');
+        String* op = (String*)parts.get((u32)0);
+        if (Parser._same(op, "neg"))
+            return n.kind() == (u16)nkUnary && Parser._same(n.op(), "-") && n.kidCount() > (u32)0 && tkRegionWalk(n.kid((u32)0), tk, leaves);
+        if (Parser._same(op, "cast"))
+            return n.kind() == (u16)nkCast && n.kidCount() > (u32)0 && tkRegionWalk(n.kid((u32)0), tk, leaves);
+        if (Parser._same(op, "fn")) {
+            if (n.kind() != (u16)nkMethodCall || n.kidCount() == (u32)0 || parts.count() < (u32)2) return false;
+            Node* recv = n.kid((u32)0);
+            if (recv.kind() != (u16)nkIdent || !Parser._same(recv.name(), "Math") || !n.name().equals((String*)parts.get((u32)1))) return false;
+            u32 argc = (u32)n.num();
+            for (u32 i = (u32)1; i <= argc && i < n.kidCount(); i = i + (u32)1)
+                if (!tkRegionWalk(n.kid(i), tk, leaves)) return false;
+            return true;
+        }
+        if (!Parser.tkRegionBinary(op) || n.kind() != (u16)nkBinary || !n.op().equals(op) || n.kidCount() < (u32)2) return false;
+        return tkRegionWalk(n.kid((u32)0), tk, leaves) && tkRegionWalk(n.kid((u32)1), tk, leaves);
+    }
+
+    // The signature named for the statement starting at t, or 0.
+    String* tensorRegionAt(Token* t)
+    {
+        if (_tensorRegions == (Array*)0 || _tensorRegions.count() == (u32)0 || _tRegionBusy || inTensorSource()) return (String*)0;
+        if (_tRegionSites == (Map*)0) {
+            _tRegionSites = new Map();
+            for (u32 i = (u32)0; i < _tensorRegions.count(); i = i + (u32)1) {
+                Array* f = ((String*)_tensorRegions.get(i)).splitOnByte((u8)'\t');
+                if (f.count() != (u32)4) continue;
+                String* k = String.withFormat("%s\t%s\t%s", ((String*)f.get((u32)0)).cString(), ((String*)f.get((u32)1)).cString(),
+                                              ((String*)f.get((u32)2)).cString());
+                _tRegionSites.set((Hashable*)k, f.get((u32)3));
+            }
+        }
+        String* key = String.withFormat("%lu\t%lu\t%lu", (u32)t.fileId(), (u32)t.line(), (u32)t.col());
+        return (String*)_tRegionSites.get((Hashable*)key);
+    }
+
+    // The statement at the current token, as a region when it is one; else
+    // the statement as parsed.
+    Node* parseTensorRegion(String* sig)
+    {
+        if (!tensorRegionSetup(sig)) return (Node*)0;
+        Array* items = new Array();
+        Array* after = new Array();
+        String* next = sig;
+        while (next != (String*)0) {
+            Token* at = cur();
+            _tRegionBusy = true;
+            Node* st = parseStatement();
+            _tRegionBusy = false;
+            if (st == (Node*)0) break;
+            Map* item = tensorRegionItem(st, next, at);
+            if (item == (Map*)0) {
+                after.add((Object*)st);
+                break;
+            }
+            // Joined only when it can share the first one's loop (the same
+            // rank) and its operands are names and literals. As the reference.
+            if (items.count() > (u32)0 && !Parser.tkRegionJoins(item, (Map*)items.get((u32)0))) {
+                Array* one = new Array();
+                one.add((Object*)item);
+                after.add((Object*)tensorRegionBuild(one));
+                break;
+            }
+            items.add((Object*)item);
+            next = tensorRegionAt(cur());
+        }
+        if (items.count() == (u32)0) return after.count() > (u32)0 ? (Node*)after.get((u32)0) : (Node*)0;
+        Node* region = tensorRegionBuild(items);
+        if (after.count() == (u32)0) return region;
+        Node* both = Node.with((u16)nkBlock);
+        both.setPos(region.fileId(), region.line(), region.col());
+        both.add(region);
+        both.add((Node*)after.get((u32)0));
+        both.addFlag((u32)NF_DECLLIST);
+        return both;
+    }
+
+    static Object* tkRegionKey(Map* m, string k) { return m.get((Hashable*)String.withCString(k)); }
+
+    // One statement of a region: as the reference's tensorRegionItem:sig:at:.
+    Map* tensorRegionItem(Node* st, String* sig, Token* at)
+    {
+        if (!tensorRegionSetup(sig)) return (Map*)0;
+        Array* tk = sig.splitOnByte((u8)' ');
+        bool set = _tkRegionSet;
+        Node* dest = (Node*)0;
+        Node* value = (Node*)0;
+        Node* decl = (Node*)0;
+        _tkRegionPos = (u32)1;
+        Array* leaves = new Array();
+        if (st.kind() == (u16)nkVariableDecl) {
+            decl = st;
+            if (set || st.kidCount() == (u32)0 || st.kid((u32)0) == (Node*)0) return (Map*)0;
+            value = st.kid((u32)0);
+        } else if (st.kind() == (u16)nkExprStatement && st.kidCount() > (u32)0 && st.kid((u32)0).kind() == (u16)nkAssign) {
+            Node* a = st.kid((u32)0);
+            if (!set) return (Map*)0;
+            dest = a.kid((u32)0);
+            value = a.kid((u32)1);
+            if (!Parser._same(a.op(), "=")) {
+                if (tk.count() < (u32)3 || !Parser._same((String*)tk.get((u32)2), "d")) return (Map*)0;
+                _tkRegionPos = (u32)3;
+            }
+        } else
+            return (Map*)0;
+        if (!tkRegionWalk(value, tk, leaves) || _tkRegionPos != tk.count()) return (Map*)0;
+        if (leaves.count() != _tkKind.count()) return (Map*)0;
+        Map* m = new Map();
+        m.set((Hashable*)String.withCString("sig"), (Object*)sig);
+        m.set((Hashable*)String.withCString("kind"), (Object*)_tkKind.copy());
+        m.set((Hashable*)String.withCString("elem"), (Object*)_tkElem.copy());
+        m.set((Hashable*)String.withCString("rank"), (Object*)_tkRank.copy());
+        m.set((Hashable*)String.withCString("R"), (Object*)Number.withI64((i64)_tkR));
+        m.set((Hashable*)String.withCString("er"), (Object*)_tkRegionEr);
+        m.set((Hashable*)String.withCString("dc"), (Object*)_tkRegionDc);
+        m.set((Hashable*)String.withCString("set"), (Object*)Number.withI64(set ? (i64)1 : (i64)0));
+        m.set((Hashable*)String.withCString("lets"), (Object*)_tkRegionLets);
+        m.set((Hashable*)String.withCString("value"), (Object*)_tkRegionValue);
+        m.set((Hashable*)String.withCString("hash"), (Object*)Types.tensorKernelName(sig));
+        m.set((Hashable*)String.withCString("at"), (Object*)at);
+        m.set((Hashable*)String.withCString("leaves"), (Object*)leaves);
+        if (dest != (Node*)0) m.set((Hashable*)String.withCString("dest"), (Object*)dest);
+        if (decl != (Node*)0) m.set((Hashable*)String.withCString("decl"), (Object*)decl);
+        return m;
+    }
+
+    // As the reference's tensorRegionJoins:first:.
+    static bool tkRegionJoins(Map* item, Map* first)
+    {
+        if (((Number*)Parser.tkRegionKey(item, "R")).asI64() != ((Number*)Parser.tkRegionKey(first, "R")).asI64()) return false;
+        Array* leaves = (Array*)Parser.tkRegionKey(item, "leaves");
+        for (u32 i = (u32)0; i < leaves.count(); i = i + (u32)1) {
+            u16 k = ((Node*)leaves.get(i)).kind();
+            if (!(k == (u16)nkIdent || k == (u16)nkInt || k == (u16)nkFloat)) return false;
+        }
+        return true;
+    }
+
+    // The region for the items: as the reference's tensorRegionBuild:.
+    Node* tensorRegionBuild(Array* items)
+    {
+        Token* at = (Token*)Parser.tkRegionKey((Map*)items.get((u32)0), "at");
+        String* text = tensorRegionText(items);
+        Lexer* lx = Lexer.with(text, String.withCString("<tensor>"));
+        Array* toks = lx.tokenise();
+        Array* keepToks = _tokens;
+        u32 keepPos = _pos;
+        _tokens = toks;
+        _pos = 0;
+        _tRegionBusy = true;
+        Node* region = Node.with((u16)nkBlock);
+        region.setPos(at.fileId(), at.line(), at.col());
+        while (cur().type() != (u16)tokEOF) {
+            Node* s = parseStatement();
+            if (s == (Node*)0) break;
+            region.add(s);
+        }
+        _tRegionBusy = false;
+        _tokens = keepToks;
+        _pos = keepPos;
+        u32 off = (u32)0;
+        bool anyDecl = false;
+        for (u32 j = (u32)0; j < items.count(); j = j + (u32)1) {
+            Map* it = (Map*)items.get(j);
+            Array* leaves = (Array*)Parser.tkRegionKey(it, "leaves");
+            for (u32 k = (u32)0; k < leaves.count(); k = k + (u32)1)
+                Parser.tensorRegionPlace(String.withFormat("__rgx%lu", off + k), (Node*)leaves.get(k), region);
+            Node* dest = (Node*)Parser.tkRegionKey(it, "dest");
+            if (dest != (Node*)0) Parser.tensorRegionPlace(String.withFormat("__rgxd%lu", j), dest, region);
+            if (Parser.tkRegionKey(it, "decl") != (Object*)0) anyDecl = true;
+            off = off + leaves.count();
+        }
+        if (anyDecl) region.addFlag((u32)NF_DECLLIST);
+        return region;
+    }
+
+    // The kernel writer's first pass over sig, as tensorKernelSource's: the
+    // operands (_tkKind, _tkElem, _tkRank), _tkR, the result's element in
+    // _tkRegionEr, then the flat element in _tkRegionValue after the locals
+    // in _tkRegionLets. False for a kernel a region does not take. As the
+    // reference's tensorRegionParts:.
+    bool tensorRegionSetup(String* sig)
+    {
+        if (sig.hasPrefix(String.withCString("mm:")) || sig.contains(String.withCString("$"))) return false;
+        Array* tk = sig.splitOnByte((u8)' ');
+        String* head = (String*)tk.get((u32)0);
+        if (!(Parser._same(head, "new") || head.hasPrefix(String.withCString("set:")))) return false;
+        bool set = head.hasPrefix(String.withCString("set:"));
+        String* dc = (String*)tensorKernelClasses(sig).get((u32)0);
+        tkLeaves(tk);
+        u32 R = (u32)(dc.byteAt(dc.byteLength() - (u32)1) - (u8)'0');
+        String* er = set ? Parser.tkAfter(head, (u32)1) : (String*)0;
+        _tkTok = tk;
+        _tkPos = 1;
+        _tkLeaf = 0;
+        _tkR = R;
+        _tkEr = er != (String*)0 ? er : new String();
+        _tkMode = 0;
+        _tkFromEb = false;
+        tkShareStart();
+        tkExpr();
+        if (er == (String*)0) er = _tkType;
+        if (Parser._same(er, "f4")) return false;
+        for (u32 i = (u32)0; i < _tkKind.count(); i = i + (u32)1)
+            if (Parser._same(tkElemAt(i), "f4")) return false;
+        _tkRegionValue = tkValue(er, (u32)2, false);
+        _tkRegionLets = _tkLets;
+        _tkRegionEr = er;
+        _tkRegionDc = dc;
+        _tkRegionSet = set;
+        _tkRegionSig = sig;
+        return true;
+    }
+
+    // The placeholder name's one use under n replaced by node. Whether found.
+    static bool tensorRegionPlace(String* name, Node* node, Node* n)
+    {
+        for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1) {
+            Node* c = n.kid(i);
+            if (c == (Node*)0) continue;
+            if (c.kind() == (u16)nkIdent && c.name() != (String*)0 && c.name().equals(name)) {
+                n.setKid(i, node);
+                return true;
+            }
+            if (Parser.tensorRegionPlace(name, node, c)) return true;
+        }
+        return n.alt() != (Node*)0 && Parser.tensorRegionPlace(name, node, n.alt());
+    }
+
+    // A word of the element text as statement j's: as the reference's
+    // XTRShift.
+    static String* tkRegionShift(String* s, u32 j, u32 off, u32 coff)
+    {
+        String* out = new String();
+        u32 n = s.byteLength();
+        u32 i = (u32)0;
+        while (i < n) {
+            u8 c = s.byteAt(i);
+            if (!Parser.tkRegionWordByte(c)) {
+                out.appendByte(c);
+                i = i + (u32)1;
+                continue;
+            }
+            u32 e = i;
+            while (e < n && Parser.tkRegionWordByte(s.byteAt(e))) e = e + (u32)1;
+            String* word = s.substringBytes(i, e - i);
+            i = e;
+            if (Parser._same(word, "rb") || Parser._same(word, "ro")) {
+                out.append(String.withFormat("%s%lu", word.cString(), j));
+                continue;
+            }
+            u8 h = word.byteAt((u32)0);
+            bool digits = word.byteLength() >= (u32)2;
+            u32 num = (u32)0;
+            for (u32 k = (u32)1; k < word.byteLength() && digits; k = k + (u32)1) {
+                u8 d = word.byteAt(k);
+                digits = d >= (u8)'0' && d <= (u8)'9';
+                if (digits) num = num * (u32)10 + (u32)(d - (u8)'0');
+            }
+            if (digits && (h == (u8)'b' || h == (u8)'o' || h == (u8)'v' || h == (u8)'c')) {
+                out.append(String.withFormat("%c%lu", h, num + (h == (u8)'c' ? coff : off)));
+                continue;
+            }
+            out.append(word);
+        }
+        return out;
+    }
+
+    // As the reference's XTRLocals: the largest c<k> + 1 in lets (words of
+    // letters and digits).
+    static u32 tkRegionLocals(String* lets)
+    {
+        u32 most = (u32)0;
+        u32 n = lets.byteLength();
+        u32 i = (u32)0;
+        while (i < n) {
+            u8 c = lets.byteAt(i);
+            bool an = (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9');
+            if (!an) {
+                i = i + (u32)1;
+                continue;
+            }
+            u32 e = i;
+            while (e < n) {
+                u8 d = lets.byteAt(e);
+                if (!((d >= (u8)'a' && d <= (u8)'z') || (d >= (u8)'A' && d <= (u8)'Z') || (d >= (u8)'0' && d <= (u8)'9'))) break;
+                e = e + (u32)1;
+            }
+            if (e - i >= (u32)2 && lets.byteAt(i) == (u8)'c') {
+                bool digits = true;
+                u32 num = (u32)0;
+                for (u32 k = i + (u32)1; k < e && digits; k = k + (u32)1) {
+                    u8 d = lets.byteAt(k);
+                    digits = d >= (u8)'0' && d <= (u8)'9';
+                    if (digits) num = num * (u32)10 + (u32)(d - (u8)'0');
+                }
+                if (digits && num + (u32)1 > most) most = num + (u32)1;
+            }
+            i = e;
+        }
+        return most;
+    }
+
+    // The region's text: as the reference's tensorRegionText:.
+    String* tensorRegionText(Array* items)
+    {
+        String* goalAttr = String.withCString(_goalDefault == (u32)1 ? " :goal(speed)" : " :goal(accuracy)");
+        bool anyDecl = false;
+        for (u32 q = (u32)0; q < items.count(); q = q + (u32)1)
+            if (Parser.tkRegionKey((Map*)items.get(q), "decl") != (Object*)0) anyDecl = true;
+        bool fused = items.count() > (u32)1;
+        String* head = new String();
+        String* flat = new String();
+        String* decls = new String();
+        String* setup = new String();
+        String* body = new String();
+        String* fallback = new String();
+        Array* destNames = new Array();
+        Array* operands = new Array();
+        u32 off = (u32)0;
+        u32 coff = (u32)0;
+        for (u32 j = (u32)0; j < items.count(); j = j + (u32)1) {
+            Map* it = (Map*)items.get(j);
+            Array* kind = (Array*)Parser.tkRegionKey(it, "kind");
+            Array* elem = (Array*)Parser.tkRegionKey(it, "elem");
+            Array* rank = (Array*)Parser.tkRegionKey(it, "rank");
+            Array* leaves = (Array*)Parser.tkRegionKey(it, "leaves");
+            u32 R = (u32)((Number*)Parser.tkRegionKey(it, "R")).asI64();
+            String* er = (String*)Parser.tkRegionKey(it, "er");
+            String* dc = (String*)Parser.tkRegionKey(it, "dc");
+            bool set = ((Number*)Parser.tkRegionKey(it, "set")).asI64() != 0;
+            Node* decl = (Node*)Parser.tkRegionKey(it, "decl");
+            Token* at = (Token*)Parser.tkRegionKey(it, "at");
+            String* P = Parser.tkSimdPtr(er);
+            // A leaf naming an earlier statement's new tensor: index of that
+            // statement + 1, else 0.
+            Array* temp = new Array();
+            for (u32 k = (u32)0; k < leaves.count(); k = k + (u32)1) {
+                i64 tq = 0;
+                Node* lf = (Node*)leaves.get(k);
+                if (lf.kind() == (u16)nkIdent && Parser._same((String*)kind.get(k), "t"))
+                    for (u32 q = (u32)0; q < j; q = q + (u32)1) {
+                        Node* dq = (Node*)Parser.tkRegionKey((Map*)items.get(q), "decl");
+                        if (dq != (Node*)0 && dq.name().equals(lf.name())) tq = (i64)q + 1;
+                    }
+                temp.add((Object*)Number.withI64(tq));
+            }
+            String* dn = set ? String.withFormat("__rgd%lu", j) : decl.name();
+            if (set) {
+                head.append(String.withFormat("%s %s = __rgxd%lu;\n", dc.cString(), dn.cString(), j));
+                destNames.add((Object*)dn);
+            }
+            i64 firstT = -1;
+            for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
+                bool isT = Parser._same((String*)kind.get(k), "t");
+                bool isTemp = ((Number*)temp.get(k)).asI64() != 0;
+                if (isT && firstT < (i64)0 && !isTemp) firstT = (i64)k;
+                if (isTemp) continue;
+                String* ty = isT ? Parser.tkClass((String*)elem.get(k), (u32)((Number*)rank.get(k)).asI64())
+                                 : Parser.tensorElemSource((String*)elem.get(k));
+                head.append(String.withFormat("%s __rg%lu = __rgx%lu;\n", ty.cString(), off + k, off + k));
+            }
+            String* shapeOf = set ? dn : firstT >= (i64)0 ? String.withFormat("__rg%lu", off + (u32)firstT) : (String*)0;
+            String* dims = new String();
+            String* total = new String();
+            for (u32 k = (u32)0; k < R; k = k + (u32)1) {
+                String* dim = shapeOf != (String*)0 ? String.withFormat("%s._shape[%lu]", shapeOf.cString(), k) : String.withCString("1");
+                head.append(String.withFormat("u64 __rgn%lu_%lu = %s;\n", j, k, dim.cString()));
+                if (k > (u32)0) {
+                    dims.appendCString(", ");
+                    total.appendCString(" * ");
+                }
+                dims.append(String.withFormat("__rgn%lu_%lu", j, k));
+                total.append(String.withFormat("__rgn%lu_%lu", j, k));
+            }
+            head.append(String.withFormat("u64 __rgtotal%lu = %s;\n", j, R > (u32)0 ? total.cString() : "1"));
+            String* f = String.withCString(shapeOf != (String*)0 ? "" : "false");
+            if (j == (u32)0 && shapeOf != (String*)0)
+                f.appendCString("__rgtotal0 >= 32768");
+            else if (shapeOf != (String*)0) {
+                f.append(String.withFormat("__rgtotal%lu == __rgtotal0", j));
+                for (u32 k = (u32)0; k < R; k = k + (u32)1)
+                    f.append(String.withFormat(" && __rgn%lu_%lu == __rgn0_%lu", j, k, k));
+            }
+            if (set) f.append(String.withFormat(" && %s.isContiguous() && !%s.__repeats()", dn.cString(), dn.cString()));
+            for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
+                if (!Parser._same((String*)kind.get(k), "t") || ((Number*)temp.get(k)).asI64() != 0) continue;
+                if ((u32)((Number*)rank.get(k)).asI64() < R) {
+                    f = String.withCString("false");
+                    break;
+                }
+                f.append(String.withFormat(" && __rg%lu.isContiguous()", off + k));
+                for (u32 q = (u32)0; q < R; q = q + (u32)1)
+                    f.append(String.withFormat(" && __rg%lu._shape[%lu] == __rgn%lu_%lu", off + k, q, j, q));
+                if (set && !fused && ((String*)elem.get(k)).equals(er))
+                    f.append(String.withFormat(" && __rg%lu._storage != %s._storage", off + k, dn.cString()));
+                operands.add((Object*)String.withFormat("__rg%lu", off + k));
+            }
+            if (flat.byteLength() > (u32)0) flat.appendCString(" && ");
+            flat.append(String.withFormat("(%s)", f.cString()));
+            if (decl != (Node*)0) decls.append(String.withFormat("%s %s;\n", dc.cString(), decl.name().cString()));
+            if (!set) setup.append(String.withFormat("%s = %s_make(%s);\n", decl.name().cString(), dc.cString(), dims.cString()));
+            setup.append(String.withFormat("%s rb%lu = (%s)%s._storage.data;\nu64 ro%lu = %s._offset;\n", P.cString(), j, P.cString(), dn.cString(),
+                                           j, dn.cString()));
+            for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
+                if (Parser._same((String*)kind.get(k), "s")) {
+                    setup.append(String.withFormat("%s v%lu = __rg%lu;\n", Parser.tensorElemSource((String*)elem.get(k)).cString(), off + k, off + k));
+                    continue;
+                }
+                if (((Number*)temp.get(k)).asI64() != 0) continue;
+                String* Pk = Parser.tkSimdPtr((String*)elem.get(k));
+                setup.append(String.withFormat("%s b%lu = (%s)__rg%lu._storage.data;\nu64 o%lu = __rg%lu._offset;\n", Pk.cString(), off + k, Pk.cString(),
+                                               off + k, off + k, off + k));
+            }
+            String* lets = Parser.tkRegionShift((String*)Parser.tkRegionKey(it, "lets"), j, off, coff);
+            String* value = Parser.tkRegionShift((String*)Parser.tkRegionKey(it, "value"), j, off, coff);
+            // In the reference's dictionary order: a temporary read by each
+            // key; the keys are the leaf indices, replaced one at a time, so
+            // the order does not change the text.
+            for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
+                i64 tq = ((Number*)temp.get(k)).asI64();
+                if (tq == 0) continue;
+                String* read = String.withFormat("b%lu[o%lu + i]", off + k, off + k);
+                String* with = String.withFormat("t%ld", tq - 1);
+                lets = lets.replacing(read, with);
+                value = value.replacing(read, with);
+            }
+            if (fused)
+                body.append(String.withFormat("%s%s t%lu = %s;\nrb%lu[ro%lu + i] = t%lu;\n", lets.cString(), Parser.tensorElemSource(er).cString(), j,
+                                              value.cString(), j, j, j));
+            else
+                body.append(String.withFormat("%srb%lu[ro%lu + i] = %s;\n", lets.cString(), j, j, value.cString()));
+            String* args = set ? String.withString(dn) : new String();
+            for (u32 k = (u32)0; k < kind.count(); k = k + (u32)1) {
+                i64 tq = ((Number*)temp.get(k)).asI64();
+                String* a = tq != 0 ? ((Node*)Parser.tkRegionKey((Map*)items.get((u32)(tq - 1)), "decl")).name() : String.withFormat("__rg%lu", off + k);
+                if (args.byteLength() > (u32)0) args.appendCString(", ");
+                args.append(a);
+            }
+            String* site = String.withFormat("%s:%lu", Parser.tkRegionBase(at.file()).cString(), (u32)at.line());
+            String* hash = (String*)Parser.tkRegionKey(it, "hash");
+            if (set)
+                fallback.append(String.withFormat("__tk_%s(%s, \"%s\");\n", hash.cString(), args.cString(), site.cString()));
+            else
+                fallback.append(String.withFormat("%s = __tk_%s(%s, \"%s\");\n", decl.name().cString(), hash.cString(), args.cString(), site.cString()));
+            off = off + kind.count();
+            coff = coff + Parser.tkRegionLocals((String*)Parser.tkRegionKey(it, "lets"));
+        }
+        if (fused) {
+            for (u32 a = (u32)0; a < destNames.count(); a = a + (u32)1) {
+                String* d = (String*)destNames.get(a);
+                for (u32 b = (u32)0; b < operands.count(); b = b + (u32)1)
+                    flat.append(String.withFormat(" && %s._storage != %s._storage", ((String*)operands.get(b)).cString(), d.cString()));
+                for (u32 b = (u32)0; b < destNames.count(); b = b + (u32)1) {
+                    String* d2 = (String*)destNames.get(b);
+                    if (d.compare(d2) < 0) flat.append(String.withFormat(" && %s._storage != %s._storage", d.cString(), d2.cString()));
+                }
+            }
+        }
+        String* s = new String();
+        if (!anyDecl) s.appendCString("{\n");
+        s.append(head);
+        s.append(decls);
+        s.append(String.withFormat("if (%s)\n{\n%spar tensor_region%s\n{\nfor (u64 i in 0..__rgtotal0)\n{\n%s}\n}\n}\nelse\n{\n%s}\n", flat.cString(),
+                                   setup.cString(), goalAttr.cString(), body.cString(), fallback.cString()));
+        if (!anyDecl) s.appendCString("}\n");
+        Array* keep = new Array();
+        for (u32 q = (u32)0; q < items.count(); q = q + (u32)1) {
+            Node* dq = (Node*)Parser.tkRegionKey((Map*)items.get(q), "decl");
+            if (dq != (Node*)0) keep.add((Object*)dq.name());
+        }
+        String* own = String.withFormat("__rg%lu_", _tRegionCount);
+        _tRegionCount = _tRegionCount + (u32)1;
+        String* out = Parser.tkRegionOwn(s, keep).replacing(String.withCString("__rgx"), String.withCString("\x01"));
+        out = out.replacing(String.withCString("__rg"), own);
+        return out.replacing(String.withCString("\x01"), String.withCString("__rgx"));
+    }
+
+    // The text with the kernel writer's own names (rb, ro, b<k>, o<k>, v<k>,
+    // c<k>) marked as the region's. As the reference's XTROwnNames.
+    static bool tkRegionWordByte(u8 c)
+    {
+        return (c >= (u8)'a' && c <= (u8)'z') || (c >= (u8)'A' && c <= (u8)'Z') || (c >= (u8)'0' && c <= (u8)'9') || c == (u8)'_';
+    }
+    static String* tkRegionOwn(String* s, Array* keep)
+    {
+        String* out = new String();
+        u32 n = s.byteLength();
+        u32 i = (u32)0;
+        while (i < n) {
+            u8 c = s.byteAt(i);
+            // A string literal (the kernel call's site) as it is.
+            if (c == (u8)'"') {
+                u32 q = i + (u32)1;
+                while (q < n && s.byteAt(q) != (u8)'"') q = q + (u32)1;
+                q = q < n ? q + (u32)1 : n;
+                out.append(s.substringBytes(i, q - i));
+                i = q;
+                continue;
+            }
+            if (!Parser.tkRegionWordByte(c)) {
+                out.appendByte(c);
+                i = i + (u32)1;
+                continue;
+            }
+            u32 j = i;
+            while (j < n && Parser.tkRegionWordByte(s.byteAt(j))) j = j + (u32)1;
+            String* word = s.substringBytes(i, j - i);
+            // A new tensor's own name is the statement's, whatever it is.
+            bool kept = false;
+            for (u32 q = (u32)0; q < keep.count(); q = q + (u32)1)
+                if (word.equals((String*)keep.get(q))) kept = true;
+            bool mine = false;
+            if (!kept && word.byteLength() >= (u32)2) {
+                // rb<j>, ro<j>, b<k>, o<k>, v<k>, c<k>, t<j>.
+                bool two = word.hasPrefix(String.withCString("rb")) || word.hasPrefix(String.withCString("ro"));
+                u32 from = two ? (u32)2 : (u32)1;
+                u8 h = word.byteAt((u32)0);
+                bool digits = from < word.byteLength() || two;
+                for (u32 k = from; k < word.byteLength() && digits; k = k + (u32)1) {
+                    u8 d = word.byteAt(k);
+                    digits = d >= (u8)'0' && d <= (u8)'9';
+                }
+                mine = digits && (two || h == (u8)'b' || h == (u8)'o' || h == (u8)'v' || h == (u8)'c' || h == (u8)'t');
+            }
+            if (mine) out.appendCString("__rg");
+            out.append(word);
+            i = j;
+        }
+        return out;
+    }
+
+    // A file name's last component (the reference's lastPathComponent).
+    static String* tkRegionBase(String* f)
+    {
+        if (f == (String*)0) return String.withCString("?");
+        i64 cut = -1;
+        for (u32 i = (u32)0; i < f.byteLength(); i = i + (u32)1)
+            if (f.byteAt(i) == (u8)'/') cut = (i64)i;
+        return cut < (i64)0 ? f : f.substringBytes((u32)(cut + (i64)1), f.byteLength() - (u32)(cut + (i64)1));
     }
 
     // A kernel as par blocks (T3b), as the reference's tensorKernelSource:goal:
@@ -9379,7 +9957,14 @@ class Parser
         _pwInList = false;
         if (_pwPending) return pwTakePending();
         Token* stmtTok = cur();
-        Node* stmtNode = parseStatementInner(inList);
+        // An element-wise tensor statement sema named (#2116): a region. As
+        // the reference.
+        Node* stmtNode = (Node*)0;
+        String* regionSig = tensorRegionAt(stmtTok);
+        if (regionSig != (String*)0)
+            stmtNode = parseTensorRegion(regionSig);
+        if (stmtNode == (Node*)0)
+            stmtNode = parseStatementInner(inList);
         if (stmtNode != 0 && stmtNode.line() == (u32)0)
             stmtNode.setPos(stmtTok.fileId(), stmtTok.line(), stmtTok.col());
         // -g: the statement's own start, where the reference puts it.

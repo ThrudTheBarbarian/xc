@@ -3696,6 +3696,16 @@ static inline BOOL XTIsPointerSigil(XTTokenType t)
         return [self parAutoWhileIf];
     XTToken* cur = [self currentToken];
 
+    // An element-wise tensor statement sema named (#2116): written here as a
+    // region, a par block with the kernel as its fallback.
+    NSString* regionSig = [self tensorRegionAt:cur.location];
+    if (regionSig)
+        {
+        XTASTNode* r = [self parseTensorRegion:regionSig];
+        if (r)
+            return r;
+        }
+
     // `par` is a CONTEXTUAL keyword — library code uses it as a name
     // (`u32* par = …; par[i] = …`) — so it starts a block only when what
     // follows can only be one: `{`, a decorator `:`, or a name and then either.
