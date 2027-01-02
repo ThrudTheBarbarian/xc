@@ -356,7 +356,11 @@ class Arm64
         // NEON kernels they fall back to and test against (#799).
         // Only the `_fast` entries choose a kernel (SME, AMX or NEON); the
         // checked ones are the unfused NEON kernel (#844).
-        bool mmF = smeF32f || smeF64f;
+        // The linear kernels (#2212) run in the selection's SME too.
+        bool slF32 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_lint_f32"));
+        bool slBf16 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_lint_bf16"));
+        bool slF16 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_lint_f16"));
+        bool mmF = smeF32f || smeF64f || slF32 || slBf16 || slF16;
         // An object that asks for the tiles but calls no kernel (libRuntime's
         // blocking driver, which is handed the kernel by address) still asks
         // the selection on a Mac: a quiet copy of it, with no notes (the
@@ -384,6 +388,9 @@ class Arm64
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_f32"))) _out.append(neonLanesKernel((u32)0));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_bf16"))) _out.append(neonLanesKernel((u32)1));
         if (CgCommon.referencesSymbol(m, String.withCString("__xt_neon_lanes_f16"))) _out.append(neonLanesKernel((u32)2));
+        if (slF32) _out.append(smeLinKernel((u32)0));
+        if (slBf16) _out.append(smeLinKernel((u32)1));
+        if (slF16) _out.append(smeLinKernel((u32)2));
         // A blocking driver's question (T4a): on a Mac, through the selection.
         if (mmTilesRef)
             _out.append(mmTiles(mmSel));
@@ -397,7 +404,7 @@ class Arm64
         bool smeI64 = CgCommon.referencesSymbol(m, String.withCString("__xt_sme_gemm_i64"));
         if (smeU64) _out.append(smeGemmI64Kernel(false));
         if (smeI64) _out.append(smeGemmI64Kernel(true));
-        if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet) {
+        if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet || mmF) {
             _out.appendCString("\n    .section __DATA,__data\n___xt_sme_state:\n    .byte 0x00\n___xt_sme_feat:\n");
             String* feat = String.withCString("hw.optional.arm.FEAT_SME");
             for (u32 i = (u32)0; i <= feat.byteLength(); i = i + (u32)1) {
@@ -1645,6 +1652,209 @@ class Arm64
         o.append(String.withFormat("    madd x19, x11, x8, x3\n    add x19, x19, x10, lsl #2\n    str q16, [x19]\n    add x11, x11, #1\n    b %sr\n", L));
         o.append(String.withFormat("%srn:\n    add x10, x10, #4\n    b %sb\n%sd:\n    mov x0, x10\n", L, L, L));
         o.appendCString("    mov sp, x29\n    ldp x21, x22, [sp, #32]\n    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #48\n    ret\n");
+        return o;
+    }
+
+    // The linear kernel (#2212): ParLinGemmT's block of a weight's rows in
+    // the SME unit, with an f32, bf16 or f16 weight (`t` 0, 1, 2):
+    //
+    //   i64 __xt_sme_lint_<f32|bf16|f16>(_XtLinArgs* q)
+    //   { a, b, c, buf, m, n, kk, lda, ldb, ldc, bufBytes }
+    //
+    // C = A * B: A the weight's m rows of kk (row stride lda bytes), B kk
+    // rows of n f32 (ldb), C m rows of n f32 (ldc). Each element is the fused
+    // chain in k order from +0.0, one FMOPA per k, as in the matrix kernel,
+    // so the bits are its. 1 when done (m or n 0 included); 0 without
+    // writing C when the selection's kernel is not SME, kk is 0, kk is odd
+    // with a 16-bit weight, A or lda is not a multiple of 4 bytes, or
+    // bufBytes is short of (words + 4vl) rows of 4vl f32, words the 32-bit
+    // words of a row of A read (kk, or kk / 2).
+    //
+    // A block of 4vl rows of A at a time is transposed into buf through ZA:
+    // a group of vl rows, 4vl words of each in the four tiles, out again as
+    // columns, so the buffer's row u holds word u of the block's rows. A row
+    // past the last stands in for the rows past it, the loads zero the words
+    // past the row, and a buffer row past the words is written and never
+    // read, so no load or store passes the arrays. A 16-bit weight's word is
+    // a pair of elements, widened from the buffer in the registers: bf16 by
+    // shifting (the first) or masking (the second), f16 by FCVT, which reads
+    // the low half of each word. Then the block's product, C's columns 2vl
+    // at a time (two tiles by two, each half of the block's rows) while more
+    // than vl are left, then vl (four tiles by one: the 4vl rows by vl
+    // columns, all of ZA for the 16 rows of a small product).
+    u8* slVl(i32 g)
+    {
+        return g == (i32)1 ? "x9" : (g == (i32)2 ? "x6" : "x7");
+    }
+
+    // dst = base + g vector lengths (x9 vl, x6 2vl, x7 3vl)
+    void slAddVl(String* o, u8* dst, u8* base, i32 g)
+    {
+        if (g == (i32)0)
+            o.append(String.withFormat("    mov %s, %s\n", dst, base));
+        else
+            o.append(String.withFormat("    add %s, %s, %s\n", dst, base, slVl(g)));
+    }
+
+    // z`s`'s words hold pairs of the weight's elements: the first of each
+    // pair, widened, into z`d`, the second widened in place.
+    void slWiden(String* o, u32 t, i32 d, i32 s)
+    {
+        if (t == (u32)1)
+            o.append(String.withFormat("    lsl z%d.s, z%d.s, #16\n    and z%d.s, z%d.s, #0xffff0000\n", d, s, s, s));
+        else
+            o.append(String.withFormat("    fcvt z%d.s, p7/m, z%d.h\n    lsr z%d.s, z%d.s, #16\n    fcvt z%d.s, p7/m, z%d.h\n", d, s, s, s, s, s));
+    }
+
+    // Rows [x8, x8 + vl) of C from tiles za`ta` (columns x11..) and za`tb`
+    // (the next vl columns, when `tb` >= 0), each row of C under p4 (p5).
+    void slStore(String* o, u8* lab, i32 ta, i32 tb)
+    {
+        o.append(String.withFormat("    cmp x8, x22\n    b.hs %se\n    sub x14, x22, x8\n    cmp x14, x9\n    csel x14, x14, x9, lo\n    madd x15, x8, x27, x21\n    add x15, x15, x11, lsl #2\n    mov w12, #0\n%s:\n    st1w {za%dh.s[w12, 0]}, p4, [x15]\n",
+                                   lab, lab, ta));
+        if (tb >= (i32)0)
+            o.append(String.withFormat("    st1w {za%dh.s[w12, 0]}, p5, [x15, x9, lsl #2]\n", tb));
+        o.append(String.withFormat("    add x15, x15, x27\n    add w12, w12, #1\n    cmp x12, x14\n    b.lo %s\n%se:\n", lab, lab));
+    }
+
+    String* smeLinKernel(u32 t)
+    {
+        u8* name = t == (u32)0 ? "f32" : (t == (u32)1 ? "bf16" : "f16");
+        String* ls = String.withFormat("Lsmel%s_", name);
+        u8* L = ls.cString();
+        String* o = new String();
+        o.append(String.withFormat("\n// SME linear kernel (%s)\n    .p2align 2\n___xt_sme_lint_%s:\n", name, name));
+        o.appendCString("    stp x29, x30, [sp, #-160]!\n    mov x29, sp\n    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
+                         "    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n    stp x27, x28, [sp, #80]\n    stp d8, d9, [sp, #96]\n"
+                         "    stp d10, d11, [sp, #112]\n    stp d12, d13, [sp, #128]\n    stp d14, d15, [sp, #144]\n");
+        // the selection's kernel SME, else 0
+        o.append(String.withFormat("    mov x19, x0\n    bl ___xt_mm_select\n    mov w8, w0\n    mov x0, #0\n    cmp w8, #1\n    b.ne %sret\n", L));
+        o.appendCString("    ldp x20, x21, [x19, #8]\n    ldr x28, [x19, #24]\n    ldp x22, x23, [x19, #32]\n    ldp x24, x25, [x19, #48]\n"
+                         "    ldp x26, x27, [x19, #64]\n    ldr x3, [x19, #80]\n    ldr x19, [x19]\n");
+        o.append(String.withFormat("    mov x0, #1\n    cbz x22, %sret\n    cbz x23, %sret\n    mov x0, #0\n    cbz x24, %sret\n", L, L, L));
+        // x5: the words of a row of the weight read (k, or k's pairs)
+        if (t == (u32)0)
+            o.appendCString("    mov x5, x24\n");
+        else
+            o.append(String.withFormat("    tbnz x24, #0, %sret\n    lsr x5, x24, #1\n", L));
+        o.append(String.withFormat("    orr x8, x19, x25\n    tst x8, #3\n    b.ne %sret\n", L));
+        // the buffer: (x5 + 4vl) rows of 4vl words
+        o.append(String.withFormat("    rdsvl x8, #1\n    add x8, x8, x5\n    rdsvl x17, #4\n    mul x8, x8, x17\n    cmp x3, x8\n    b.lo %sret\n", L));
+        o.appendCString("    smstart\n    cntw x9\n    add x6, x9, x9\n    add x7, x6, x9\n    mul x1, x9, x17\n    lsr x1, x1, #2\n"
+                         "    add x2, x1, x1\n    add x3, x2, x1\n    mov x10, #0\n");
+        // each block of 4vl rows (x10 the first): p0-p3 its groups' rows
+        o.append(String.withFormat("%si:\n    whilelt p0.s, x10, x22\n    add x8, x10, x9\n    whilelt p1.s, x8, x22\n    add x8, x10, x6\n"
+                                   "    whilelt p2.s, x8, x22\n    add x8, x10, x7\n    whilelt p3.s, x8, x22\n", L));
+        // the block's rows into the buffer, transposed: a group of vl rows,
+        // 4vl words of each at a time, in the four tiles (x14 the group's
+        // first row, x13 its last, which stands in for the rows past it); out
+        // again as columns, word x4 + c of the rows to the buffer's row x4 + c
+        for (i32 g = (i32)0; g < (i32)4; g++)
+        {
+            slAddVl(o, "x8", "x10", g);
+            o.append(String.withFormat("    cmp x8, x22\n    b.hs %sg%de\n    add x14, x8, x9\n    cmp x14, x22\n    csel x14, x14, x22, lo\n    sub x14, x14, #1\n"
+                                       "    madd x13, x14, x25, x19\n    madd x14, x8, x25, x19\n    mov x4, #0\n", L, g));
+            o.append(String.withFormat("%st%d:\n    whilelt p4.s, x4, x5\n    add x8, x4, x9\n    whilelt p5.s, x8, x5\n    add x8, x4, x6\n"
+                                       "    whilelt p6.s, x8, x5\n    add x8, x4, x7\n    whilelt p7.s, x8, x5\n", L, g));
+            o.append(String.withFormat("    add x15, x14, x4, lsl #2\n    add x16, x13, x4, lsl #2\n    mov w12, #0\n%sr%d:\n", L, g));
+            for (i32 off = (i32)0; off < (i32)4; off++)
+                o.append(String.withFormat("    ld1w {za0h.s[w12, %d]}, p4/z, [x15]\n    ld1w {za1h.s[w12, %d]}, p5/z, [x15, x9, lsl #2]\n"
+                                           "    ld1w {za2h.s[w12, %d]}, p6/z, [x15, x6, lsl #2]\n    ld1w {za3h.s[w12, %d]}, p7/z, [x15, x7, lsl #2]\n"
+                                           "    add x15, x15, x25\n    cmp x15, x16\n    csel x15, x15, x16, ls\n", off, off, off, off));
+            o.append(String.withFormat("    add w12, w12, #4\n    cmp x12, x9\n    b.lo %sr%d\n    madd x15, x4, x17, x28\n", L, g));
+            if (g != (i32)0)
+                o.append(String.withFormat("    add x15, x15, %s, lsl #2\n", slVl(g)));
+            o.append(String.withFormat("    mov w12, #0\n%sv%d:\n", L, g));
+            for (i32 off = (i32)0; off < (i32)4; off++)
+                o.append(String.withFormat("    st1w {za0v.s[w12, %d]}, p%d, [x15]\n    st1w {za1v.s[w12, %d]}, p%d, [x15, x1, lsl #2]\n"
+                                           "    st1w {za2v.s[w12, %d]}, p%d, [x15, x2, lsl #2]\n    st1w {za3v.s[w12, %d]}, p%d, [x15, x3, lsl #2]\n"
+                                           "    add x15, x15, x17\n", off, g, off, g, off, g, off, g));
+            o.append(String.withFormat("    add w12, w12, #4\n    cmp x12, x9\n    b.lo %sv%d\n    add x4, x4, x9, lsl #2\n    cmp x4, x5\n    b.lo %st%d\n%sg%de:\n",
+                                       L, g, L, g, L, g));
+        }
+        if (t == (u32)2)
+            o.appendCString("    ptrue p7.s\n");
+        // C's columns (x11 the first): 2vl at a time, two tiles by two for
+        // each half of the block's rows, while more than vl are left; then
+        // four tiles by one
+        o.append(String.withFormat("    mov x11, #0\n%sj:\n    sub x8, x23, x11\n    cmp x8, x9\n    b.ls %sq\n    whilelt p4.s, x11, x23\n"
+                                   "    add x8, x11, x9\n    whilelt p5.s, x8, x23\n", L, L));
+        for (i32 hh = (i32)0; hh < (i32)2; hh++)
+        {
+            i32 pa = (i32)2 * hh;
+            i32 pb = (i32)2 * hh + (i32)1;
+            if (hh != (i32)0)
+                o.append(String.withFormat("    add x8, x10, x6\n    cmp x8, x22\n    b.hs %sh1e\n", L));
+            o.appendCString(hh != (i32)0 ? "    zero {za}\n    add x15, x28, x6, lsl #2\n" : "    zero {za}\n    mov x15, x28\n");
+            o.append(String.withFormat("    add x16, x20, x11, lsl #2\n    mov x4, x5\n%sk2%d:\n", L, hh));
+            o.append(String.withFormat("    ld1w {z0.s}, p%d/z, [x15]\n    ld1w {z1.s}, p%d/z, [x15, x9, lsl #2]\n    ld1w {z2.s}, p4/z, [x16]\n"
+                                       "    ld1w {z3.s}, p5/z, [x16, x9, lsl #2]\n    add x16, x16, x26\n", pa, pb));
+            // the products' A (first two) and B (last two) registers, per k
+            i32 a0 = (i32)0;
+            i32 a1 = (i32)1;
+            i32 b0 = (i32)2;
+            i32 b1 = (i32)3;
+            i32 ns = (i32)1;
+            if (t != (u32)0)
+            {
+                o.appendCString("    ld1w {z4.s}, p4/z, [x16]\n    ld1w {z5.s}, p5/z, [x16, x9, lsl #2]\n    add x16, x16, x26\n");
+                slWiden(o, t, (i32)8, (i32)0);
+                slWiden(o, t, (i32)9, (i32)1);
+                a0 = (i32)8;
+                a1 = (i32)9;
+                ns = (i32)2;
+            }
+            for (i32 s = (i32)0; s < ns; s++)
+            {
+                if (s == (i32)1)
+                {
+                    a0 = (i32)0;
+                    a1 = (i32)1;
+                    b0 = (i32)4;
+                    b1 = (i32)5;
+                }
+                o.append(String.withFormat("    fmopa za0.s, p%d/m, p4/m, z%d.s, z%d.s\n    fmopa za1.s, p%d/m, p4/m, z%d.s, z%d.s\n", pa, a0, b0, pb, a1, b0));
+                o.append(String.withFormat("    fmopa za2.s, p%d/m, p5/m, z%d.s, z%d.s\n    fmopa za3.s, p%d/m, p5/m, z%d.s, z%d.s\n", pa, a0, b1, pb, a1, b1));
+            }
+            o.append(String.withFormat("    add x15, x15, x17\n    subs x4, x4, #1\n    b.ne %sk2%d\n", L, hh));
+            String* la = String.withFormat("%ss%d", L, pa);
+            slAddVl(o, "x8", "x10", pa);
+            slStore(o, la.cString(), (i32)0, (i32)2);
+            String* lb = String.withFormat("%ss%d", L, pb);
+            slAddVl(o, "x8", "x10", pb);
+            slStore(o, lb.cString(), (i32)1, (i32)3);
+        }
+        o.append(String.withFormat("%sh1e:\n    add x11, x11, x6\n    b %sjn\n", L, L));
+        o.append(String.withFormat("%sq:\n    whilelt p4.s, x11, x23\n    zero {za}\n    mov x15, x28\n    add x16, x20, x11, lsl #2\n    mov x4, x5\n%sk4:\n", L, L));
+        o.appendCString("    ld1w {z0.s}, p0/z, [x15]\n    ld1w {z1.s}, p1/z, [x15, x9, lsl #2]\n    ld1w {z2.s}, p2/z, [x15, x6, lsl #2]\n"
+                         "    ld1w {z3.s}, p3/z, [x15, x7, lsl #2]\n    ld1w {z4.s}, p4/z, [x16]\n    add x16, x16, x26\n");
+        if (t == (u32)0)
+        {
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                o.append(String.withFormat("    fmopa za%d.s, p%d/m, p4/m, z%d.s, z4.s\n", i, i, i));
+        }
+        else
+        {
+            o.appendCString("    ld1w {z5.s}, p4/z, [x16]\n    add x16, x16, x26\n");
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                slWiden(o, t, (i32)8 + i, i);
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                o.append(String.withFormat("    fmopa za%d.s, p%d/m, p4/m, z%d.s, z4.s\n", i, i, (i32)8 + i));
+            for (i32 i = (i32)0; i < (i32)4; i++)
+                o.append(String.withFormat("    fmopa za%d.s, p%d/m, p4/m, z%d.s, z5.s\n", i, i, i));
+        }
+        o.append(String.withFormat("    add x15, x15, x17\n    subs x4, x4, #1\n    b.ne %sk4\n", L));
+        for (i32 g = (i32)0; g < (i32)4; g++)
+        {
+            String* lq = String.withFormat("%sq%d", L, g);
+            slAddVl(o, "x8", "x10", g);
+            slStore(o, lq.cString(), g, (i32)-1);
+        }
+        o.append(String.withFormat("    add x11, x11, x9\n%sjn:\n    cmp x11, x23\n    b.lo %sj\n    add x10, x10, x9, lsl #2\n    cmp x10, x22\n    b.lo %si\n", L, L, L));
+        o.append(String.withFormat("    smstop\n    mov x0, #1\n%sret:\n", L));
+        o.appendCString("    ldp d14, d15, [sp, #144]\n    ldp d12, d13, [sp, #128]\n    ldp d10, d11, [sp, #112]\n    ldp d8, d9, [sp, #96]\n"
+                         "    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
+                         "    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n    ret\n");
         return o;
     }
 

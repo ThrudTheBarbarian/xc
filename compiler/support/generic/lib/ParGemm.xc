@@ -72,6 +72,19 @@ i64 __xt_neon_lanes_f32(_XtSkinnyArgs* a);
 i64 __xt_neon_lanes_bf16(_XtSkinnyArgs* a);
 i64 __xt_neon_lanes_f16(_XtSkinnyArgs* a);
 #endif
+#if ARCH_arm64 && !OS_ios && !OS_android
+// ParLinGemmT's block in the SME unit (the back end's linear kernel, #2212):
+// C = A * B, A the weight's m rows of kk (f32, bf16 or f16, the row stride
+// lda in bytes), B kk rows of n f32, C m rows of n f32 (ldb, ldc in bytes),
+// each element the fused chain in k order from +0.0, as the matrix kernel's.
+// buf is scratch of bufBytes. 1 when done; 0 without writing C where the
+// kernel declines (no SME in the selection, kk odd with a 16-bit weight, the
+// buffer too small).
+struct _XtLinArgs { pointer a; pointer b; pointer c; pointer buf; i64 m; i64 n; i64 kk; i64 lda; i64 ldb; i64 ldc; i64 bufBytes; }
+i64 __xt_sme_lint_f32(_XtLinArgs* q);
+i64 __xt_sme_lint_bf16(_XtLinArgs* q);
+i64 __xt_sme_lint_f16(_XtLinArgs* q);
+#endif
 // System V only: Inference imports this file on Windows too, where the loops
 // run (the kernels take their arguments in rdi and keep only its callee-saved
 // registers).
@@ -2817,8 +2830,11 @@ class ParWiden : ParChunk
 #if ARCH_arm64 && !OS_ios && !OS_android
 // ParGemm.linearGemm with the weight's rows along k (a Hugging Face [out,
 // in] weight as stored, kw 1): C's transpose, W x^T, so the weight is the
-// kernel's A and is read along its rows, a block of rows at a time; an f16 or
-// bf16 block is widened to f32 (exactly) into this chunk's own buffer, which
+// kernel's A and is read along its rows, a block of rows at a time. On a CPU
+// with SME each block runs in the back end's linear kernel (#2212), which
+// reads the weight as it lies, f16 or bf16 widened in the registers, with
+// four tiles by one for 16 rows of x or fewer; otherwise an f16 or bf16
+// block is widened to f32 (exactly) into this chunk's own buffer, which
 // stays in the cache, never the whole weight. B is x^T (k rows of m, _xt)
 // and the block's C^T (its outputs by m) goes back to out, transposed. Each
 // element is the kernel's chain over k for out[i, j] as in the product x * B
@@ -2843,6 +2859,7 @@ class ParLinGemmT : ParChunk
     i64 _blocks;
     i64 _items;
     bool _trans;    // this pass transposes x (items: runs of k), not the product
+    bool _sl;       // try the linear kernel (the CPU has SME)
     i32 _fail;
 
     void run(void)
@@ -2857,34 +2874,54 @@ class ParLinGemmT : ParChunk
         if (b1 <= b0)
             return;
         u64 rows = (u64)(_nb < _n ? _nb : _n);
-        pointer wb = _wt == (u32)0 ? (pointer)0 : ParGemm._alloc(rows * (u64)_kk * (u64)4);
         pointer ct = ParGemm._alloc(rows * (u64)_m * (u64)4);
-        if ((_wt != (u32)0 && wb == (pointer)0) || ct == (pointer)0)
+        if (ct == (pointer)0)
             {
             _fail = (i32)1;
-            if (wb != (pointer)0)
-                ParGemm._release(wb);
-            if (ct != (pointer)0)
-                ParGemm._release(ct);
             return;
             }
+        // The linear kernel's buffer while it takes the blocks, then (once
+        // it declines one) the widened block for the matrix kernel.
+        u64 sbBytes = ParLinGemmT.linBytes(_wt, _kk);
+        pointer sb = _sl ? ParGemm._alloc(sbBytes) : (pointer)0;
+        pointer wb = (pointer)0;
         for (i64 b = b0; b < b1; b = b + (i64)1)
             {
             i64 j0 = b * _nb;
             i64 nr = _n - j0 < _nb ? _n - j0 : _nb;
-            pointer a = wb;
-            i64 lda = _kk;
-            if (_wt == (u32)0)
+            if (sb != (pointer)0 && !linKernel(sb, sbBytes, j0, nr, ct))
                 {
-                a = (pointer)((f32*)_w + j0 * _jw);
-                lda = _jw;
+                ParGemm._release(sb);
+                sb = (pointer)0;
                 }
-            else
-                widen(wb, j0, nr);
-            if (!ParGemm.call(_k, a, _xt, ct, (u64)nr | ((u64)_m << (u64)32), (u32)_kk, (u32)lda, (u32)_m, (u32)_m))
+            if (sb == (pointer)0)
                 {
-                _fail = (i32)1;
-                break;
+                pointer a = wb;
+                i64 lda = _kk;
+                if (_wt == (u32)0)
+                    {
+                    a = (pointer)((f32*)_w + j0 * _jw);
+                    lda = _jw;
+                    }
+                else
+                    {
+                    if (wb == (pointer)0)
+                        {
+                        wb = ParGemm._alloc(rows * (u64)_kk * (u64)4);
+                        if (wb == (pointer)0)
+                            {
+                            _fail = (i32)1;
+                            break;
+                            }
+                        a = wb;
+                        }
+                    widen(wb, j0, nr);
+                    }
+                if (!ParGemm.call(_k, a, _xt, ct, (u64)nr | ((u64)_m << (u64)32), (u32)_kk, (u32)lda, (u32)_m, (u32)_m))
+                    {
+                    _fail = (i32)1;
+                    break;
+                    }
                 }
             f32* s_ = (f32*)ct;
             f32* d_ = (f32*)_c;
@@ -2899,9 +2936,48 @@ class ParLinGemmT : ParChunk
                     dr[j * jc_] = s_[j * m_ + i];
                 }
             }
+        if (sb != (pointer)0)
+            ParGemm._release(sb);
         if (wb != (pointer)0)
             ParGemm._release(wb);
         ParGemm._release(ct);
+        }
+
+    // The linear kernel's buffer, where the streaming vector is 512 bits
+    // (Apple's M4): the words of a row of the weight read (kk, or kk's
+    // pairs) and 64 more, rows of 256 bytes. With a longer vector the kernel
+    // declines and the matrix kernel runs.
+    static u64 linBytes(u32 wt, i64 kk)
+        {
+        i64 words = wt == (u32)0 ? kk : (kk + (i64)1) / (i64)2;
+        return (u64)(words + (i64)64) * (u64)256;
+        }
+
+    // The weight's rows [j0, j0 + nr) times x^T into ct (nr rows of m) in
+    // the linear kernel: false where it declines (ct untouched).
+    bool linKernel(pointer sb, u64 sbBytes, i64 j0, i64 nr, pointer ct)
+        {
+        u64 es = _wt == (u32)0 ? (u64)4 : (u64)2;
+        _XtLinArgs q;
+        q.a = (pointer)((u8*)_w + (u64)(j0 * _jw) * es);
+        q.b = _xt;
+        q.c = ct;
+        q.buf = sb;
+        q.m = nr;
+        q.n = _m;
+        q.kk = _kk;
+        q.lda = _jw * (i64)es;
+        q.ldb = _m * (i64)4;
+        q.ldc = _m * (i64)4;
+        q.bufBytes = (i64)sbBytes;
+        i64 r = (i64)0;
+        if (_wt == (u32)1)
+            r = __xt_sme_lint_bf16(&q);
+        else if (_wt == (u32)2)
+            r = __xt_sme_lint_f16(&q);
+        else
+            r = __xt_sme_lint_f32(&q);
+        return r == (i64)1;
         }
 
     // The weight's rows [j0, j0 + nr) widened into wb, rows of kk. (The
@@ -2962,7 +3038,7 @@ class ParLinGemmT : ParChunk
         ParLinGemmT* g = new ParLinGemmT();
         g._k = _k; g._x = _x; g._xt = _xt; g._w = _w; g._c = _c; g._wt = _wt; g._yx = _yx; g._jw = _jw;
         g._yc = _yc; g._jc = _jc; g._m = _m; g._n = _n; g._kk = _kk; g._nb = _nb; g._blocks = _blocks;
-        g._items = _items; g._trans = _trans; g._fail = (i32)0;
+        g._items = _items; g._trans = _trans; g._sl = _sl; g._fail = (i32)0;
         return (ParChunk*)g;
         }
 
@@ -3082,6 +3158,7 @@ class ParGemm (LinearGemm)
         ParLinGemmT* g = new ParLinGemmT();
         g._k = k; g._x = x; g._xt = xt; g._w = w; g._c = c; g._wt = wt; g._yx = yx; g._jw = jw;
         g._yc = yc; g._jc = jc; g._m = m; g._n = n; g._kk = kk; g._fail = (i32)0;
+        g._sl = ParGemm.unit() == (u32)1;
         g._trans = true;
         if (kk * m < (i64)65536)
             {

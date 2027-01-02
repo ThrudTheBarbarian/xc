@@ -1056,6 +1056,163 @@ static NSString *xtArm64NeonLanesKernel(unsigned t) {
     return o;
 }
 
+// The linear kernel (#2212): ParLinGemmT's block of a weight's rows in the
+// SME unit, with an f32, bf16 or f16 weight (`t` 0, 1, 2). The port's
+// smeLinKernel (selfhost/codegen/Arm64.xc) says the interface; the text is
+// the same.
+static const char *const xtSlVl[4] = {"", "x9", "x6", "x7"};
+
+// dst = base + g vector lengths (x9 vl, x6 2vl, x7 3vl)
+static void xtSlAddVl(NSMutableString *o, const char *dst, const char *base, int g) {
+    if (g == 0)
+        [o appendFormat:@"    mov %s, %s\n", dst, base];
+    else
+        [o appendFormat:@"    add %s, %s, %s\n", dst, base, xtSlVl[g]];
+}
+
+// z`s`'s words hold pairs of the weight's elements: the first of each pair,
+// widened, into z`d`, the second widened in place.
+static void xtSlWiden(NSMutableString *o, unsigned t, int d, int s) {
+    if (t == 1)
+        [o appendFormat:@"    lsl z%d.s, z%d.s, #16\n    and z%d.s, z%d.s, #0xffff0000\n", d, s, s, s];
+    else
+        [o appendFormat:@"    fcvt z%d.s, p7/m, z%d.h\n    lsr z%d.s, z%d.s, #16\n    fcvt z%d.s, p7/m, z%d.h\n", d, s, s, s, s, s];
+}
+
+// Rows [x8, x8 + vl) of C from tiles za`ta` (columns x11..) and za`tb`
+// (the next vl columns, when `tb` >= 0), each row of C under p4 (p5).
+static void xtSlStore(NSMutableString *o, const char *lab, int ta, int tb) {
+    [o appendFormat:@"    cmp x8, x22\n    b.hs %se\n    sub x14, x22, x8\n    cmp x14, x9\n    csel x14, x14, x9, lo\n"
+                    @"    madd x15, x8, x27, x21\n    add x15, x15, x11, lsl #2\n    mov w12, #0\n%s:\n    st1w {za%dh.s[w12, 0]}, p4, [x15]\n",
+                    lab, lab, ta];
+    if (tb >= 0)
+        [o appendFormat:@"    st1w {za%dh.s[w12, 0]}, p5, [x15, x9, lsl #2]\n", tb];
+    [o appendFormat:@"    add x15, x15, x27\n    add w12, w12, #1\n    cmp x12, x14\n    b.lo %s\n%se:\n", lab, lab];
+}
+
+static NSString *xtArm64SmeLinKernel(unsigned t) {
+    const char *name = t == 0 ? "f32" : (t == 1 ? "bf16" : "f16");
+    char L[32];
+    snprintf(L, sizeof L, "Lsmel%s_", name);
+    NSMutableString *o = [NSMutableString string];
+    [o appendFormat:@"\n// SME linear kernel (%s)\n    .p2align 2\n___xt_sme_lint_%s:\n", name, name];
+    [o appendString:@"    stp x29, x30, [sp, #-160]!\n    mov x29, sp\n    stp x19, x20, [sp, #16]\n    stp x21, x22, [sp, #32]\n"
+                     @"    stp x23, x24, [sp, #48]\n    stp x25, x26, [sp, #64]\n    stp x27, x28, [sp, #80]\n    stp d8, d9, [sp, #96]\n"
+                     @"    stp d10, d11, [sp, #112]\n    stp d12, d13, [sp, #128]\n    stp d14, d15, [sp, #144]\n"];
+    // the selection's kernel SME, else 0
+    [o appendFormat:@"    mov x19, x0\n    bl ___xt_mm_select\n    mov w8, w0\n    mov x0, #0\n    cmp w8, #1\n    b.ne %sret\n", L];
+    [o appendString:@"    ldp x20, x21, [x19, #8]\n    ldr x28, [x19, #24]\n    ldp x22, x23, [x19, #32]\n    ldp x24, x25, [x19, #48]\n"
+                     @"    ldp x26, x27, [x19, #64]\n    ldr x3, [x19, #80]\n    ldr x19, [x19]\n"];
+    [o appendFormat:@"    mov x0, #1\n    cbz x22, %sret\n    cbz x23, %sret\n    mov x0, #0\n    cbz x24, %sret\n", L, L, L];
+    // x5: the words of a row of the weight read (k, or k's pairs)
+    if (t == 0)
+        [o appendString:@"    mov x5, x24\n"];
+    else
+        [o appendFormat:@"    tbnz x24, #0, %sret\n    lsr x5, x24, #1\n", L];
+    [o appendFormat:@"    orr x8, x19, x25\n    tst x8, #3\n    b.ne %sret\n", L];
+    // the buffer: (x5 + 4vl) rows of 4vl words
+    [o appendFormat:@"    rdsvl x8, #1\n    add x8, x8, x5\n    rdsvl x17, #4\n    mul x8, x8, x17\n    cmp x3, x8\n    b.lo %sret\n", L];
+    [o appendString:@"    smstart\n    cntw x9\n    add x6, x9, x9\n    add x7, x6, x9\n    mul x1, x9, x17\n    lsr x1, x1, #2\n"
+                     @"    add x2, x1, x1\n    add x3, x2, x1\n    mov x10, #0\n"];
+    // each block of 4vl rows (x10 the first): p0-p3 its groups' rows
+    [o appendFormat:@"%si:\n    whilelt p0.s, x10, x22\n    add x8, x10, x9\n    whilelt p1.s, x8, x22\n    add x8, x10, x6\n"
+                    @"    whilelt p2.s, x8, x22\n    add x8, x10, x7\n    whilelt p3.s, x8, x22\n", L];
+    // the block's rows into the buffer, transposed: a group of vl rows, 4vl
+    // words of each at a time, in the four tiles (x14 the group's first row,
+    // x13 its last, which stands in for the rows past it); out again as
+    // columns, word x4 + c of the rows to the buffer's row x4 + c
+    for (int g = 0; g < 4; g++) {
+        xtSlAddVl(o, "x8", "x10", g);
+        [o appendFormat:@"    cmp x8, x22\n    b.hs %sg%de\n    add x14, x8, x9\n    cmp x14, x22\n    csel x14, x14, x22, lo\n    sub x14, x14, #1\n"
+                        @"    madd x13, x14, x25, x19\n    madd x14, x8, x25, x19\n    mov x4, #0\n", L, g];
+        [o appendFormat:@"%st%d:\n    whilelt p4.s, x4, x5\n    add x8, x4, x9\n    whilelt p5.s, x8, x5\n    add x8, x4, x6\n"
+                        @"    whilelt p6.s, x8, x5\n    add x8, x4, x7\n    whilelt p7.s, x8, x5\n", L, g];
+        [o appendFormat:@"    add x15, x14, x4, lsl #2\n    add x16, x13, x4, lsl #2\n    mov w12, #0\n%sr%d:\n", L, g];
+        for (int off = 0; off < 4; off++)
+            [o appendFormat:@"    ld1w {za0h.s[w12, %d]}, p4/z, [x15]\n    ld1w {za1h.s[w12, %d]}, p5/z, [x15, x9, lsl #2]\n"
+                            @"    ld1w {za2h.s[w12, %d]}, p6/z, [x15, x6, lsl #2]\n    ld1w {za3h.s[w12, %d]}, p7/z, [x15, x7, lsl #2]\n"
+                            @"    add x15, x15, x25\n    cmp x15, x16\n    csel x15, x15, x16, ls\n", off, off, off, off];
+        [o appendFormat:@"    add w12, w12, #4\n    cmp x12, x9\n    b.lo %sr%d\n    madd x15, x4, x17, x28\n", L, g];
+        if (g)
+            [o appendFormat:@"    add x15, x15, %s, lsl #2\n", xtSlVl[g]];
+        [o appendFormat:@"    mov w12, #0\n%sv%d:\n", L, g];
+        for (int off = 0; off < 4; off++)
+            [o appendFormat:@"    st1w {za0v.s[w12, %d]}, p%d, [x15]\n    st1w {za1v.s[w12, %d]}, p%d, [x15, x1, lsl #2]\n"
+                            @"    st1w {za2v.s[w12, %d]}, p%d, [x15, x2, lsl #2]\n    st1w {za3v.s[w12, %d]}, p%d, [x15, x3, lsl #2]\n"
+                            @"    add x15, x15, x17\n", off, g, off, g, off, g, off, g];
+        [o appendFormat:@"    add w12, w12, #4\n    cmp x12, x9\n    b.lo %sv%d\n    add x4, x4, x9, lsl #2\n    cmp x4, x5\n    b.lo %st%d\n%sg%de:\n",
+                        L, g, L, g, L, g];
+    }
+    if (t == 2)
+        [o appendString:@"    ptrue p7.s\n"];
+    // C's columns (x11 the first): 2vl at a time, two tiles by two for each
+    // half of the block's rows, while more than vl are left; then four
+    // tiles by one
+    [o appendFormat:@"    mov x11, #0\n%sj:\n    sub x8, x23, x11\n    cmp x8, x9\n    b.ls %sq\n    whilelt p4.s, x11, x23\n"
+                    @"    add x8, x11, x9\n    whilelt p5.s, x8, x23\n", L, L];
+    for (int hh = 0; hh < 2; hh++) {
+        int pa = 2 * hh, pb = 2 * hh + 1;
+        if (hh)
+            [o appendFormat:@"    add x8, x10, x6\n    cmp x8, x22\n    b.hs %sh1e\n", L];
+        [o appendString:hh ? @"    zero {za}\n    add x15, x28, x6, lsl #2\n" : @"    zero {za}\n    mov x15, x28\n"];
+        [o appendFormat:@"    add x16, x20, x11, lsl #2\n    mov x4, x5\n%sk2%d:\n", L, hh];
+        [o appendFormat:@"    ld1w {z0.s}, p%d/z, [x15]\n    ld1w {z1.s}, p%d/z, [x15, x9, lsl #2]\n    ld1w {z2.s}, p4/z, [x16]\n"
+                        @"    ld1w {z3.s}, p5/z, [x16, x9, lsl #2]\n    add x16, x16, x26\n", pa, pb];
+        int src[2][4] = {{0, 1, 2, 3}, {0, 1, 4, 5}};
+        int ns = 1;
+        if (t) {
+            [o appendString:@"    ld1w {z4.s}, p4/z, [x16]\n    ld1w {z5.s}, p5/z, [x16, x9, lsl #2]\n    add x16, x16, x26\n"];
+            xtSlWiden(o, t, 8, 0);
+            xtSlWiden(o, t, 9, 1);
+            src[0][0] = 8;
+            src[0][1] = 9;
+            ns = 2;
+        }
+        for (int s = 0; s < ns; s++)
+            [o appendFormat:@"    fmopa za0.s, p%d/m, p4/m, z%d.s, z%d.s\n    fmopa za1.s, p%d/m, p4/m, z%d.s, z%d.s\n"
+                            @"    fmopa za2.s, p%d/m, p5/m, z%d.s, z%d.s\n    fmopa za3.s, p%d/m, p5/m, z%d.s, z%d.s\n",
+                            pa, src[s][0], src[s][2], pb, src[s][1], src[s][2], pa, src[s][0], src[s][3], pb, src[s][1], src[s][3]];
+        [o appendFormat:@"    add x15, x15, x17\n    subs x4, x4, #1\n    b.ne %sk2%d\n", L, hh];
+        char lab[40];
+        xtSlAddVl(o, "x8", "x10", pa);
+        snprintf(lab, sizeof lab, "%ss%d", L, pa);
+        xtSlStore(o, lab, 0, 2);
+        xtSlAddVl(o, "x8", "x10", pb);
+        snprintf(lab, sizeof lab, "%ss%d", L, pb);
+        xtSlStore(o, lab, 1, 3);
+    }
+    [o appendFormat:@"%sh1e:\n    add x11, x11, x6\n    b %sjn\n", L, L];
+    [o appendFormat:@"%sq:\n    whilelt p4.s, x11, x23\n    zero {za}\n    mov x15, x28\n    add x16, x20, x11, lsl #2\n    mov x4, x5\n%sk4:\n", L, L];
+    [o appendString:@"    ld1w {z0.s}, p0/z, [x15]\n    ld1w {z1.s}, p1/z, [x15, x9, lsl #2]\n    ld1w {z2.s}, p2/z, [x15, x6, lsl #2]\n"
+                     @"    ld1w {z3.s}, p3/z, [x15, x7, lsl #2]\n    ld1w {z4.s}, p4/z, [x16]\n    add x16, x16, x26\n"];
+    int qa[2] = {0, 8}, qb[2] = {4, 5};
+    int nq = 1;
+    if (t) {
+        [o appendString:@"    ld1w {z5.s}, p4/z, [x16]\n    add x16, x16, x26\n"];
+        for (int i = 0; i < 4; i++)
+            xtSlWiden(o, t, 8 + i, i);
+        qa[0] = 8;
+        qa[1] = 0;
+        nq = 2;
+    }
+    for (int s = 0; s < nq; s++)
+        for (int i = 0; i < 4; i++)
+            [o appendFormat:@"    fmopa za%d.s, p%d/m, p4/m, z%d.s, z%d.s\n", i, i, qa[s] + i, qb[s]];
+    [o appendFormat:@"    add x15, x15, x17\n    subs x4, x4, #1\n    b.ne %sk4\n", L];
+    for (int g = 0; g < 4; g++) {
+        char lab[40];
+        xtSlAddVl(o, "x8", "x10", g);
+        snprintf(lab, sizeof lab, "%sq%d", L, g);
+        xtSlStore(o, lab, g, -1);
+    }
+    [o appendFormat:@"    add x11, x11, x9\n%sjn:\n    cmp x11, x23\n    b.lo %sj\n    add x10, x10, x9, lsl #2\n    cmp x10, x22\n    b.lo %si\n", L, L, L];
+    [o appendFormat:@"    smstop\n    mov x0, #1\n%sret:\n", L];
+    [o appendString:@"    ldp d14, d15, [sp, #144]\n    ldp d12, d13, [sp, #128]\n    ldp d10, d11, [sp, #112]\n    ldp d8, d9, [sp, #96]\n"
+                     @"    ldp x27, x28, [sp, #80]\n    ldp x25, x26, [sp, #64]\n    ldp x23, x24, [sp, #48]\n    ldp x21, x22, [sp, #32]\n"
+                     @"    ldp x19, x20, [sp, #16]\n    ldp x29, x30, [sp], #160\n    ret\n"];
+    return o;
+}
+
 // The integer SME matrix kernel (idiom-matmul, u32 and i32 nests):
 //
 //   bool __xt_sme_gemm_<u32|i32>(T* A, T* B, T* C, u64 M | N << 32,
@@ -11995,7 +12152,11 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     // kernels they fall back to and test against (#799). As the port.
     // Only the `_fast` entries choose a kernel (SME, AMX or NEON); the checked
     // ones are the unfused NEON kernel (#844). As the port.
-    BOOL mmF = smeF32f || smeF64f;
+    // The linear kernels (#2212) run in the selection's SME too.
+    BOOL slF32 = [mod referencesSymbolNamed:@"__xt_sme_lint_f32"];
+    BOOL slBf16 = [mod referencesSymbolNamed:@"__xt_sme_lint_bf16"];
+    BOOL slF16 = [mod referencesSymbolNamed:@"__xt_sme_lint_f16"];
+    BOOL mmF = smeF32f || smeF64f || slF32 || slBf16 || slF16;
     // An object that asks for the tiles but calls no kernel (libRuntime's
     // blocking driver, handed the kernel by address) still asks the selection
     // on a Mac: a quiet copy of it, with no notes, and the self-test and the
@@ -12021,6 +12182,9 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     if ([mod referencesSymbolNamed:@"__xt_neon_lanes_f32"]) [out appendString:xtArm64NeonLanesKernel(0)];
     if ([mod referencesSymbolNamed:@"__xt_neon_lanes_bf16"]) [out appendString:xtArm64NeonLanesKernel(1)];
     if ([mod referencesSymbolNamed:@"__xt_neon_lanes_f16"]) [out appendString:xtArm64NeonLanesKernel(2)];
+    if (slF32) [out appendString:xtArm64SmeLinKernel(0)];
+    if (slBf16) [out appendString:xtArm64SmeLinKernel(1)];
+    if (slF16) [out appendString:xtArm64SmeLinKernel(2)];
     // A blocking driver's question (T4a): on a Mac, through the selection.
     if (mmTilesRef)
         [out appendString:xtArm64MatMulTiles(mmSel)];
@@ -12034,7 +12198,7 @@ static BOOL sArm64LseAtomics = YES;  // Apple Silicon is ARMv8.5; Android's floo
     BOOL smeI64 = [mod referencesSymbolNamed:@"__xt_sme_gemm_i64"];
     if (smeU64) [out appendString:xtArm64SmeGemmI64Kernel(NO)];
     if (smeI64) [out appendString:xtArm64SmeGemmI64Kernel(YES)];
-    if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet) {
+    if (smeF32 || smeF64 || smeF32f || smeF64f || smeU32 || smeI32 || smeU64 || smeI64 || mmQuiet || mmF) {
         [out appendString:@"\n    .section __DATA,__data\n___xt_sme_state:\n    .byte 0x00\n___xt_sme_feat:\n"];
         const char *feat = "hw.optional.arm.FEAT_SME";
         for (const char *c = feat; ; c++) {

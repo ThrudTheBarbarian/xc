@@ -797,6 +797,23 @@ static int xaEncodeSME(NSString *mn, NSArray<NSString *> *ops, uint32_t *out, NS
             *out = 0x04209C00u | ((tsz >> 5) << 22) | (((tsz >> 3) & 3u) << 19) | ((tsz & 7u) << 16) | ((uint32_t)zn << 5) | (uint32_t)z0n;
             return 1;
         }
+        // lsr Zd.T, Zn.T, #shift (unpredicated, 1..element bits)
+        if ([mn isEqualToString:@"lsr"] && firstZ && ops.count == 3 && [ops[2] hasPrefix:@"#"]) {
+            int zn, s1; int64_t v;
+            if (!xaZReg(ops[1], &zn, &s1) || s1 != z0s || !parseImm(ops[2], &v) || v < 1 || v > (8 << z0s)) SMEBAD(@"lsr: bad vector operands");
+            uint32_t tsz = (uint32_t)((16 << z0s) - v);  // tszh:tszl:imm3 = twice the element size - shift
+            *out = 0x04209400u | ((tsz >> 5) << 22) | (((tsz >> 3) & 3u) << 19) | ((tsz & 7u) << 16) | ((uint32_t)zn << 5) | (uint32_t)z0n;
+            return 1;
+        }
+        // fcvt Zd.S, Pg/m, Zn.H (the half in the low half of each word, widened)
+        if ([mn isEqualToString:@"fcvt"] && firstZ && ops.count == 3) {
+            int pg, ps, zn, zs;
+            if (z0s != 2 || !xaPReg(ops[1], &pg, &ps) || pg > 7 || ![[ops[1] lowercaseString] hasSuffix:@"/m"]
+                || !xaZReg(ops[2], &zn, &zs) || zs != 1)
+                SMEBAD(@"fcvt: bad vector operands");
+            *out = 0x6589A000u | ((uint32_t)pg << 10) | ((uint32_t)zn << 5) | (uint32_t)z0n;
+            return 1;
+        }
         // smax/smin Zdn.T, Pg/m, Zdn.T, Zm.T (umax is below, with the NaN scan's forms)
         if (([mn isEqualToString:@"smax"] || [mn isEqualToString:@"smin"]) && firstZ && ops.count == 4) {
             int pg, ps, zn, zs, zm, ms;
