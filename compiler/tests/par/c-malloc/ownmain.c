@@ -21,7 +21,7 @@ int main(void)
     int* idx = malloc(sizeof(int) * n);
     float* x = calloc(n, sizeof(float));
     float* y = malloc(sizeof(float) * n);
-    for (int i = 0; i < n; i++) { x[i] = (float)(i % 1000) * 0.5f; idx[i] = (i * 7919) % n; }
+    for (int i = 0; i < n; i++) { x[i] = (float)(i % 500); idx[i] = (i * 7919) % n; }
     gather(y, x, idx, n);
     y = realloc(y, sizeof(float) * n * 2);
     double s = 0;

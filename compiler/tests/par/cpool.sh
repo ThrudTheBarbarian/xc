@@ -13,7 +13,9 @@
 # clang's answer; an xc program writing through two pointers into one global
 # array and into one heap array gives the serial answer on the CPU and the GPU;
 # on macOS the pool's fill loop and the xc loop over two separate arrays still
-# run on the GPU.
+# run on the GPU. The fill loop converts integers to floats and does no float
+# arithmetic: a block whose goal is accuracy and that computes in float stays
+# off Apple GPUs, which flush subnormals (#2118 part 4).
 #
 #   bash tests/par/cpool.sh
 set -u
