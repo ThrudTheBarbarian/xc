@@ -1217,6 +1217,7 @@ static void XTFuseReplace(XTASTNode* n, NSString* s, XTASTNode* with)
                 x = XTASTDeepCopy(d.initialiser);
             }
         [self analyzeNode:st];
+        [self tensorNoteRegion:st];
         if (!x)
             continue;
         // b, c: X an element-wise tree of names and literals.
@@ -1250,6 +1251,55 @@ static void XTFuseReplace(XTASTNode* n, NSString* s, XTASTNode* with)
         [self.tensorAbsorbed addObject:d.initialiser];
         sts = block.statements;
         }
+    }
+
+/****************************************************************************\
+|* A statement whose value is one element-wise tensor tree with a kernel of
+|* its own (#2116): `tensor<E, R> s = X;`, `d = X;` or `d op= X;`, when
+|* optimising. The next parse may write it at its site as a region, a par
+|* block the fuser can join with its neighbours, falling back to the kernel.
+|* Not a block-scaled or f4 tree (their kernels stay as they are), nor one
+|* absorbed into its reader. The site is the statement's start.
+\****************************************************************************/
+- (void)tensorNoteRegion:(XTASTNode*)st
+    {
+    if (!self.tensorFuse)
+        return;
+    XTASTNode* v = nil;
+    if ([st isKindOfClass:[XTVariableDeclNode class]])
+        v = ((XTVariableDeclNode*)st).initialiser;
+    else if ([st isKindOfClass:[XTExpressionStatementNode class]])
+        v = ((XTExpressionStatementNode*)st).expression;
+    if (!v)
+        return;
+    XTTensorTree* t = [self.tensorTrees objectForKey:v];
+    if (!t && [v isKindOfClass:[XTAssignExprNode class]] && ((XTAssignExprNode*)v).assignOp == XTAssignOpAssign)
+        {
+        v = ((XTAssignExprNode*)v).rhs;
+        t = [self.tensorTrees objectForKey:v];
+        }
+    if (!t || !t.full || t.mxRoot || [self.tensorAbsorbed containsObject:v])
+        return;
+    // A packed element type (`f8$e5m2`) is left to its kernel too: its
+    // spelling is a parameter's, not a local's.
+    if ([t.full rangeOfString:@"$"].location != NSNotFound || [t.full rangeOfString:@":f4:"].location != NSNotFound ||
+        !([t.full hasPrefix:@"new "] || [t.full hasPrefix:@"set:"]))
+        return;
+    if (!self.tensorRegions)
+        self.tensorRegions = [NSMutableArray array];
+    XTSourceLocation* at = st.location;
+    [self.tensorRegions addObject:@[ v, [NSString stringWithFormat:@"%@\t%lu\t%lu\t%@", at.filename ?: @"", (unsigned long)at.line,
+                                                                    (unsigned long)at.column, t.full] ]];
+    }
+
+- (NSArray<NSString*>*)tensorRegionRequests
+    {
+    // A temporary later absorbed into its reader (#2130) is not one.
+    NSMutableArray<NSString*>* out = [NSMutableArray array];
+    for (NSArray* r in self.tensorRegions)
+        if (![self.tensorAbsorbed containsObject:r[0]])
+            [out addObject:r[1]];
+    return out;
     }
 
 - (NSArray<NSString*>*)tensorKernelRequests

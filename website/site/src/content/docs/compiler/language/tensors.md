@@ -373,6 +373,26 @@ names an expression's block by where it is, as `tensor file.xc:12
 `f4` destination stays on the CPU's threads, split where a byte starts, so no
 two threads write one byte.
 
+When optimising, tensor statements next to each other of the same rank
+share one loop when they run:
+
+```c
+tensor<f32, 2> g = 1.0 / (1.0 + Math.exp(-a));
+h[.., ..] = g * b - g;                       // one loop with the line above
+d += a * b;                                  // and with this one
+```
+
+The statements after the first must read only names and literals (no call
+or field read, which could see what an earlier statement writes); every
+operand is read once, before the loop. Each statement is computed in order
+for each element, and a statement reading an earlier one's new tensor (`g`
+above) takes that element as just computed. The shared loop is taken when
+every destination and operand is contiguous, with the same shape, no
+operand shares a destination's storage, and there are 32768 elements or
+more; otherwise each statement runs as it would alone, in order. The
+results are the same as without it. `XC_PAR_REPORT` names the shared loop
+`tensor_region`.
+
 A fused expression written in place runs as fast as the same computation
 written as a par loop over the elements; see [Performance](#performance) below.
 

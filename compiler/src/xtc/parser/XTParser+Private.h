@@ -258,6 +258,10 @@ void parAutoGoals(XTASTNode* n, NSInteger g);
                         goal:(NSUInteger*)goalOut;
 - (BOOL)parAutoWhileShape;
 - (BOOL)inTensorSource;
+// #2116: a statement written at its site as a region (XTParser+TensorRegions).
+@property(nonatomic) BOOL tensorRegionBusy;
+@property(nonatomic) NSUInteger tensorRegionCount;
+@property(nonatomic, strong, nullable) NSDictionary<NSString*, NSString*>* tensorRegionSites;
 - (BOOL)parAutoSmall:(XTASTNode*)loop from:(NSUInteger)from to:(NSUInteger)to;
 - (int64_t)parAutoInnerTrips:(NSUInteger)i;
 - (XTTokenType)parAutoTokType:(NSUInteger)i;
@@ -407,5 +411,11 @@ NSString* _Nullable parMinMaxKey(XTASTNode* _Nullable node);
 // A pointer to numbers or structs, or an array of them, once `strip` elements
 // are read through it (XTParser.m).
 BOOL parAutoPointsToData(XTType* _Nullable t, NSUInteger strip);
+
+// #2116: XTParser+TensorRegions.m.
+@interface XTParser (TensorRegions)
+- (nullable NSString*)tensorRegionAt:(XTSourceLocation*)at;
+- (nullable XTASTNode*)parseTensorRegion:(NSString*)sig;
+@end
 
 NS_ASSUME_NONNULL_END

@@ -1462,6 +1462,63 @@ static NSString* XTKMatmulSource(NSString* e, NSUInteger goal)
 |* threads cut on bytes by the destination's parity, which a par block's
 |* header cannot carry. Mirrored in the port's parser, text for text.
 \****************************************************************************/
++ (NSString*)tensorRegionClass:(NSString*)elem rank:(NSInteger)rank
+    {
+    return XTKClass(elem, rank);
+    }
+
++ (NSString*)tensorRegionSource:(NSString*)elem
+    {
+    return XTKSource(elem);
+    }
+
++ (NSString*)tensorRegionSimdPtr:(NSString*)elem
+    {
+    return XTKSimdPtr(elem);
+    }
+
++ (nullable NSDictionary*)tensorRegionParts:(NSString*)sig
+    {
+    if ([sig hasPrefix:@"mm:"] || [sig rangeOfString:@"$"].location != NSNotFound)
+        return nil;
+    NSArray<NSString*>* tk = [sig componentsSeparatedByString:@" "];
+    if (!([tk[0] isEqualToString:@"new"] || [tk[0] hasPrefix:@"set:"]))
+        return nil;
+    NSMutableArray<NSString*>* kind = [NSMutableArray array];
+    NSMutableArray<NSString*>* elem = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* rank = [NSMutableArray array];
+    XTKLeaves(tk, kind, elem, rank);
+    BOOL set = [tk[0] hasPrefix:@"set:"];
+    BOOL reads = [tk containsObject:@"d"];
+    NSString* dc = [self tensorKernelClasses:sig][0];
+    NSInteger R = [dc substringFromIndex:dc.length - 1].integerValue;
+    NSString* er = set ? XTKAfter(tk[0], 1) : nil;
+    // The same first pass as the kernel's (tensorKernelSource:goal:): the
+    // repeated subtrees' keys, then the element type.
+    NSMutableDictionary<NSNumber*, NSArray*>* at = [NSMutableDictionary dictionary];
+    NSCountedSet<NSString*>* keys = [NSCountedSet set];
+    XTKGen g = { tk, kind, elem, rank, 1, 0, R, er ?: @"", 0, NO, nil, nil, nil, 1, at, keys, nil, nil };
+    NSString* vt = nil;
+    (void)XTKExpr(&g, &vt);
+    if (!er)
+        er = vt;
+    if ([er isEqualToString:@"f4"])
+        return nil;
+    for (NSString* e in elem)
+        if ([e isEqualToString:@"f4"])
+            return nil;
+    // The flat loop's element: the kernel's `value(2, NO)`.
+    NSMutableString* lets = [NSMutableString string];
+    NSMutableDictionary<NSString*, NSString*>* local = [NSMutableDictionary dictionary];
+    XTKGen gv = { tk, kind, elem, rank, 1, 0, R, er, 2, NO, nil, nil, nil, 2, at, keys, local, lets };
+    NSString* t = nil;
+    NSString* v = XTKExpr(&gv, &t);
+    return @{
+        @"kind" : kind, @"elem" : elem, @"rank" : rank, @"R" : @(R), @"er" : er, @"set" : @(set), @"reads" : @(reads),
+        @"dc" : dc, @"hash" : [self tensorKernelName:sig], @"lets" : lets, @"value" : XTKAs(v, t, er)
+    };
+    }
+
 + (NSString*)tensorKernelSource:(NSString*)sig goal:(NSUInteger)goal
     {
     if ([sig hasPrefix:@"mm:"] && XTKIsPair(XTKAfter(sig, 1)))
