@@ -883,7 +883,7 @@ class M68k
             emitLoad(fn, n);
             return;
             }
-        if (op == opStore)
+        if (op == opStore || op == opStoreVolatile) // volatile: a secret scalar's wipe (#2234)
             {
             emitStore(fn, n);
             return;

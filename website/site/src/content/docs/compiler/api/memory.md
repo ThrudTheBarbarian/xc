@@ -45,10 +45,12 @@ everywhere.
 ```c
 static void wipe(pointer p, u64 n)
 ```
-Sets `n` bytes starting at `p` to zero. The optimiser keeps every one of these
-stores, even when nothing reads the bytes again, as it would not for an
-ordinary loop that zeroes a buffer about to be freed. Use it for a key, a
-token or a password in a buffer before the buffer is released or reused:
+Sets `n` bytes starting at `p` to zero, eight bytes at a time on arm64,
+x86-64 and wasm32 and a byte at a time on the other targets. The optimiser
+keeps every one of these stores, even when nothing reads the bytes again, as
+it would not for an ordinary loop that zeroes a buffer about to be freed.
+Use it for a key, a token or a password in a buffer before the buffer is
+released or reused:
 
 ```c
 u8 key[32];
