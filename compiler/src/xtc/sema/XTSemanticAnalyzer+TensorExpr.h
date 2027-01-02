@@ -36,6 +36,9 @@ NS_ASSUME_NONNULL_BEGIN
 // as a region (#2116), when optimising: `file<TAB>line<TAB>column<TAB>sig`
 // each, in source order.
 - (NSArray<NSString*>*)tensorRegionRequests;
+// A loop's or an if's body that is one statement, not a block: noted as a
+// region as a block's statements are (tensorAnalyzeBlock:).
+- (void)tensorNoteBody:(nullable XTASTNode*)body;
 - (void)tensorAnalyzeBlock:(XTBlockNode*)block;
 @end
 

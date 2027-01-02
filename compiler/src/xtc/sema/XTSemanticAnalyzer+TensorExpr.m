@@ -1292,6 +1292,12 @@ static void XTFuseReplace(XTASTNode* n, NSString* s, XTASTNode* with)
                                                                     (unsigned long)at.column, t.full] ]];
     }
 
+- (void)tensorNoteBody:(nullable XTASTNode*)body
+    {
+    if (body && ![body isKindOfClass:[XTBlockNode class]])
+        [self tensorNoteRegion:body];
+    }
+
 - (NSArray<NSString*>*)tensorRegionRequests
     {
     // A temporary later absorbed into its reader (#2130) is not one.

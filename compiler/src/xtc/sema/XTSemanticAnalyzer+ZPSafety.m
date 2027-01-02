@@ -1040,8 +1040,12 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     [self analyzeNode:node.condition];
     [self tensorRefuseCondition:node.condition];
     [self analyzeNode:node.thenBlock];
+    [self tensorNoteBody:node.thenBlock];
     if (node.elseBlock)
+        {
         [self analyzeNode:node.elseBlock];
+        [self tensorNoteBody:node.elseBlock];
+        }
     }
 
 /****************************************************************************\
@@ -1158,6 +1162,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     [self analyzeNode:node.condition];
     [self tensorRefuseCondition:node.condition];
     [self analyzeNode:node.body];
+    [self tensorNoteBody:node.body];
     }
 
 /****************************************************************************\
@@ -1174,6 +1179,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
     if (node.increment)
         [self analyzeNode:node.increment];
     [self analyzeNode:node.body];
+    [self tensorNoteBody:node.body];
     [self popScope];
     }
 
@@ -1277,6 +1283,7 @@ static void XTCheckF4Unary(XTDiagnosticEngine* diags, XTUnaryExprNode* node)
 
     [self analyzeNode:node.loopVar];
     [self analyzeNode:node.body];
+    [self tensorNoteBody:node.body];
     [self popScope];
     }
 

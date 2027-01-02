@@ -4199,6 +4199,8 @@ class Sema
                     continue; // already typed
                 typeStmt(n.kid(i));
                 }
+            if (n.kidCount() > (u32)2)
+                tensorNoteBody(n.kid((u32)2));
             popScope();
             return;
             }
@@ -4375,6 +4377,8 @@ class Sema
             pushScope();
             for (u32 i = (u32)0; i < n.kidCount(); i = i + (u32)1)
                 typeStmt(n.kid(i));
+            if (n.kidCount() > (u32)3)
+                tensorNoteBody(n.kid((u32)3));
             popScope();
             return;
             }
@@ -4389,6 +4393,9 @@ class Sema
             // A tensor is not a condition (`if (a == b)`).
             if (i == 0 && (k == (u16)nkIf || k == (u16)nkWhile))
                 tensorRefuseCondition(n.kid((u32)0));
+            // A body that is one statement, noted as a region (#2116).
+            if (i > 0 && (k == (u16)nkIf || k == (u16)nkWhile))
+                tensorNoteBody(n.kid(i));
             }
         }
 
@@ -7538,6 +7545,14 @@ class Sema
         pair.add((Object*)v);
         pair.add((Object*)e);
         _tRegions.add((Object*)pair);
+        }
+
+    // A loop's or an if's body that is one statement: noted as a region as
+    // a block's statements are. As the reference's tensorNoteBody:.
+    void tensorNoteBody(Node* b)
+        {
+        if (b != (Node*)0 && b.kind() != (u16)nkBlock)
+            tensorNoteRegion(b);
         }
 
     Array* tensorRegionRequests(void)
