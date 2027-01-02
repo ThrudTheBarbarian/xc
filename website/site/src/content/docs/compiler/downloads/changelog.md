@@ -267,6 +267,17 @@ Everything since 1.1.
 
 ### Added
 
+- **`Inference.swigluLinear`: a gated feed-forward block in one pass**
+  (#2213). `swigluLinear(out, x, gate, up, speed)` computes
+  `swiglu(linear(x, gate), linear(x, up))` with both products and the
+  activation in one dispatch over blocks of outputs, bit for bit what the
+  three calls give in that order, for `f32`, `f16` and `bf16` weights. From
+  16 rows under `speed` on arm64 the two products and the activation run in
+  one pass over blocks of the weights' rows through the matrix kernel;
+  below 16 rows and under accuracy the blocks go through the skinny
+  kernels, each block's gate products straight into `out` and its up
+  products into a block of scratch. `Qwen35` uses it. See
+  [Inference](/compiler/api/inference/#swiglulinear).
 - **An assignment target that reads a field through its getter is warned**
   (#2134). In `bx.p.a = 1` only `a` is written; `bx.p` is a read, so a getter
   `p()` is called and the write lands in what it returns. xcc now warns

@@ -52,7 +52,7 @@ Every target with tensors (all but xt6502).
 
 **Operations** · [rmsNorm](#rmsnorm) · [ropePairs, ropeHalves](#ropepairs-ropehalves) · [positions](#positions) · [softmax](#softmax) · [logSoftmax, logProb](#logsoftmax-logprob) · [silu, swiglu](#silu-swiglu) · [attention](#attention) · [embedding](#embedding) · [argmax](#argmax)
 
-**Gated DeltaNet and projections** · [linear](#linear) · [l2Norm](#l2norm) · [rmsNormGated](#rmsnormgated) · [sigmoid](#sigmoid) · [causalConv](#causalconv) · [deltaRule](#deltarule)
+**Gated DeltaNet and projections** · [linear](#linear) · [swigluLinear](#swiglulinear) · [l2Norm](#l2norm) · [rmsNormGated](#rmsnormgated) · [sigmoid](#sigmoid) · [causalConv](#causalconv) · [deltaRule](#deltarule)
 
 **Classes** · [KVCache](#kvcache) · [Sampler](#sampler) · [SeededRandom](#seededrandom)
 
@@ -385,6 +385,57 @@ both orders as the skinny kernel, an `f16` or `bf16` weight widened as the
 kernel reads it, with the CPU's bits. A GPU takes products of up to 8 rows
 of a weight with contiguous rows, which keep the orders above; larger
 products and transposed weights run on the CPU.
+
+### swigluLinear
+```c
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up)
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up)
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up)
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up, bool speed)
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up, bool speed)
+static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up, bool speed)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up, bool speed)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up, bool speed)
+static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up, bool speed)
+```
+A gated feed-forward block's two projections and the activation between
+them: `swiglu(linear(x, gate), linear(x, up))`, with both products and the
+activation in one pass over blocks of outputs. `gate` and `up` are [n, k]
+weights of the same element type, `f32`, `f16` or `bf16`; `speed` is
+[linear](#linear)'s. Every element of `out` is, bit for bit, what the three
+calls give in that order:
+
+```c
+tensor<f32, 2> g = Inference.linear(x, gate, speed);
+tensor<f32, 2> u = Inference.linear(x, up, speed);
+Inference.swiglu(out, g, u);
+```
+
+Under the default order, and under `speed` below 16 rows, with both weights
+laid out as stored (adjacent elements in each row) and `out`'s columns
+adjacent, the two products run as blocks of outputs through the kernels and
+loops `linear` uses: each block's gate products are written straight into
+`out` and its up products into a block of scratch, and each element is then
+replaced by `gate / (1.0 + Math.exp(-gate)) * up`. One dispatch over the
+blocks replaces two. From 16 rows under `speed` on arm64, with both weights
+laid out as stored, the two products and the activation run in one pass
+over blocks of the weights' rows through the matrix kernel, each block's
+gate and up products into two scratch buffers. Other cases — a weight as
+the transpose of a `[k, n]` tensor, a weight whose elements in a row are not
+adjacent, `out` with a column stride other than 1 below 16 rows, 16 rows or
+more under `speed` on another target (x86-64's matrix kernel keeps the three
+calls' order), or 16 rows or more under `speed` on arm64 where the matrix
+kernel takes the weight by another layout — run the three calls, with the
+same bits.
+
+The fused paths run on the CPU: a GPU's skinny kernel takes one weight. A
+GPU's orders match the CPU's for the same `speed`, so the result has the
+same bits whether the three calls would have run on the CPU or a GPU. `out`
+may share `x`'s storage, as for `linear`. [Qwen35](/compiler/api/qwen35/)
+uses `swigluLinear` for its feed-forward blocks.
 
 ### l2Norm
 ```c
