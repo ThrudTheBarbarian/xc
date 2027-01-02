@@ -194,6 +194,12 @@ Everything since 1.1.
   (bf16, 2048 to 1024 gate and up, SwiGLU, 1024 to 2048) on an M4 Max's CPU
   takes 0.14 ms for 1 token (from 0.33), 0.48 ms for 16 (1.72), 1.02 ms for
   64 (2.05) and 1.89 ms for 256 (3.02).
+- **`Inference.linear` under speed from 16 to 64 rows is faster on an arm64
+  CPU with SME** (#2212), with the same results, bit for bit. A new SME
+  kernel reads an f32, bf16 or f16 weight as it is stored and widens it in
+  the registers, with four tiles by one for 16 rows. The expert block above
+  takes 0.28 ms for 16 tokens (from 0.51), 0.53 ms for 32 (0.68) and 0.75 ms
+  for 64 (0.91).
 
 ### Fixed
 
