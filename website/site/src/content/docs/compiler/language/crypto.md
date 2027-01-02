@@ -99,9 +99,10 @@ whose frame is cleared.
 
 On a target that zeroes the frame, the outermost scope of a `:constantTime`
 function is not wiped separately when it ends: the frame zeroing before each
-return clears those locals too. A scope that ends earlier, inside the
-function, is wiped when it ends, and xt6502, which has no frame zeroing,
-wipes every scope.
+return clears those locals too. Such a local inlined into another
+constant-time function is cleared when that outermost function returns. A
+scope that ends earlier, inside the function, is wiped when it ends, and
+xt6502, which has no frame zeroing, wipes every scope.
 
 | Target | Wiped on scope exit | Frame zeroed on return |
 |---|---|---|

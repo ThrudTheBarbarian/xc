@@ -27,6 +27,8 @@ u32* gPin;
 u32* gT;
 u32* gCt;
 u32* gIn;
+u32* gH;
+u32* gZ;
 void fill(void)
 {
     secret: u8 key[16];
@@ -87,6 +89,20 @@ u32 ctInner(secret: u32 k) : constantTime
     }
     return declassify(*p);
 }
+void ctHelper(secret: u32 k) : constantTime
+{
+    secret: u32 h = k + (u32)1;
+    gH = &h;
+}
+void ctCaller(secret: u32 k) : constantTime
+{
+    ctHelper(k);
+}
+void stored(secret: u32 k)
+{
+    secret: u32 z = k;
+    gZ = &z;
+}
 i32 main(void)
 {
     fill();
@@ -98,6 +114,10 @@ i32 main(void)
     v = v + ctInner((u32)4);
     v = v + (u32)gIn[0];
     v = v + inner();
+    ctCaller((u32)6);
+    v = v + (u32)gH[0];
+    stored((u32)7);
+    v = v + (u32)gZ[0];
     return (i32)v;
 }
 XC
@@ -124,7 +144,7 @@ for XC in $XCS; do
             || { FAIL "$C $t: does not build"; head -3 "$W/b"; continue; }
         n=$(body $t fill "$out" | wcalls)
         [ "$n" = 1 ] || FAIL "$C $t: fill has $n calls of Memory.wipe, want 1 (its array)"
-        for f in early brk inner ctInner; do
+        for f in early brk inner ctInner ctHelper ctCaller stored; do
             n=$(body $t $f "$out" | wcalls)
             [ "$n" = 0 ] || FAIL "$C $t: $f has $n calls of Memory.wipe, want 0 (a scalar is one store)"
         done
