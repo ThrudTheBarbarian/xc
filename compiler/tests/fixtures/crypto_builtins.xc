@@ -2,9 +2,11 @@
 // (#1794). __xc_crypto_caps() reports the CPU's AES (bit 0), carry-less
 // multiply (bit 1) and SHA-256 (bit 2) instructions: on arm64 the back end's
 // kernels ask the system, and every Apple arm64 CPU has the first two; on
-// other targets it is 0. Where it has bits 0 and 1, __xc_aes_ctr and
-// __xc_ghash run SP 800-38A F.5.1 (CTR-AES128, four blocks at once and one
-// at a time, the counter's last word carrying) and GCM test case 2's GHASH.
+// x86-64 they ask cpuid, and the fixture asks it too, requiring the first two
+// where the CPU has AES-NI, PCLMULQDQ and SSSE3; on other targets it is 0.
+// Where it has bits 0 and 1, __xc_aes_ctr and __xc_ghash run SP 800-38A
+// F.5.1 (CTR-AES128, four blocks at once and one at a time, the counter's
+// last word carrying) and GCM test case 2's GHASH.
 #import "Stdio.xc"
 
 u8 gRk[176] = {
@@ -44,6 +46,23 @@ bool same(u8* a, u8* b, u32 n)
     return true;
     }
 
+#if ARCH_x86_64
+// cpuid leaf 1's ECX, asked here as well as by the caps kernel.
+u64 cpuidEcx(void)
+    {
+    u64 r = 0;
+    asm {
+        mov r8, rbx
+        mov eax, 1
+        xor ecx, ecx
+        cpuid
+        mov rbx, r8
+        mov [r], rcx
+    }
+    return r;
+    }
+#endif
+
 // The initial counter block f0 f1 ... ff.
 void counter(u8* cb)
     {
@@ -57,6 +76,11 @@ i32 main(void)
     bool ok = (caps & (u32)0xFFFFFFF8) == (u32)0 && caps == __xc_crypto_caps();
 #if ARCH_arm64 && OS_macos
     ok = ok && (caps & (u32)3) == (u32)3;
+#endif
+#if ARCH_x86_64
+    u64 ecx = cpuidEcx();
+    if ((ecx & (u64)0x02000202) == (u64)0x02000202)
+        ok = ok && (caps & (u32)3) == (u32)3;
 #endif
     if ((caps & (u32)3) == (u32)3)
         {

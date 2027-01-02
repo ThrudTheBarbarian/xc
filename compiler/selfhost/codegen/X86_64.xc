@@ -716,8 +716,210 @@ class X86_64
                                   nm.cString(), b.cString(), a2.cString(), a5.cString());
                 }
             }
+        // The Crypto framework's kernels the module calls (#1794).
+        bool cryCaps = CgCommon.referencesSymbol(m, String.withCString("__xc_k_crypto_caps"));
+        if (cryCaps)
+            _out.append(cryptoCapsKernel());
+        if (CgCommon.referencesSymbol(m, String.withCString("__xc_k_aes_ctr")))
+            _out.append(cryptoAesCtrKernel());
+        if (CgCommon.referencesSymbol(m, String.withCString("__xc_k_ghash")))
+            _out.append(cryptoGhashKernel());
+        if (cryCaps)
+            _out.append(cryptoCapsData());
         emitModuleData(m);
         return _out;
+        }
+
+    // ── The Crypto framework's kernels (#1794) ───────────────────────────
+    // On the x86-64 rows __xc_crypto_caps(), __xc_aes_ctr(...) and
+    // __xc_ghash(...) are calls of these (LowerBase.lowerCryptoBuiltin), and
+    // each is emitted once in a module that calls it, under a module-private
+    // label, as the matrix kernels are. They are leaves on rax, rcx, rdx,
+    // r8-r11 and xmm0-xmm7, volatile under System V and win64 alike but for
+    // xmm6 and xmm7, which win64 keeps in the caller's home space while the
+    // kernel runs. No branch or address depends on a key or the data, and the
+    // vector registers that held either are cleared before they return.
+
+    // caps: bit 0 AES-NI, bit 1 PCLMULQDQ, bit 2 SHA-NI, each only with SSSE3
+    // (the kernels' PSHUFB), asked once of cpuid (leaf 1 ECX bits 25, 1 and 9;
+    // leaf 7 EBX bit 29 where the CPU has leaf 7) and kept in
+    // __xc_crypto_state (0 not asked yet, else 0x80 | the bits). rbx, which
+    // cpuid writes, waits in r8.
+    String* cryptoCapsKernel(void)
+        {
+        String* o = new String();
+        o.appendCString("\t.text\n\t.p2align 4\n__xc_k_crypto_caps:\n"
+                        "\tmovzx\teax, byte ptr [rip + __xc_crypto_state]\n\ttest\teax, eax\n\tjz\t.Lxccaps_ask\n"
+                        "\tand\teax, 7\n\tret\n.Lxccaps_ask:\n"
+                        "\tmov\tr8, rbx\n\txor\teax, eax\n\txor\tecx, ecx\n\tcpuid\n\tmov\tr9d, eax\n"
+                        "\tmov\teax, 1\n\txor\tecx, ecx\n\tcpuid\n"
+                        "\tmov\tr10d, ecx\n\tshr\tr10d, 25\n\tand\tr10d, 1\n\tmov\tr11d, ecx\n\tand\tr11d, 2\n\tor\tr10d, r11d\n"
+                        "\tshr\tecx, 9\n\tand\tecx, 1\n\tneg\tecx\n\tmov\tr11d, ecx\n"
+                        "\txor\tebx, ebx\n\tcmp\tr9d, 7\n\tjb\t.Lxccaps_sha\n\tmov\teax, 7\n\txor\tecx, ecx\n\tcpuid\n"
+                        ".Lxccaps_sha:\n\tshr\tebx, 27\n\tand\tebx, 4\n\tor\tr10d, ebx\n\tand\tr10d, r11d\n\tor\tr10d, 128\n"
+                        "\tmov\teax, r10d\n\tmov\tbyte ptr [rip + __xc_crypto_state], al\n\tand\teax, 7\n"
+                        "\tmov\trbx, r8\n\tret\n");
+        return o;
+        }
+
+    // The caps kernel's state byte.
+    String* cryptoCapsData(void)
+        {
+        return String.withCString("\t.data\n__xc_crypto_state:\n\t.byte\t0\n\t.text\n");
+        }
+
+    // A 16-byte PSHUFB mask into xmm<x>, its two halves through r10 and
+    // xmm<t>.
+    String* cryptoMask(u32 x, u32 t, u8* lo, u8* hi)
+        {
+        return String.withFormat("\tmovabs\tr10, %s\n\tmovq\txmm%u, r10\n\tmovabs\tr10, %s\n\tmovq\txmm%u, r10\n"
+                                 "\tpunpcklqdq\txmm%u, xmm%u\n", lo, x, hi, t, x, t);
+        }
+
+    // win64 keeps xmm6 and xmm7 in the caller's home space while a kernel
+    // runs; System V has no callee-saved vector register.
+    String* cryptoSaveXmm(void)
+        {
+        if (!_win64)
+            return new String();
+        return String.withCString("\tmovdqu\txmmword ptr [rsp+8], xmm6\n\tmovdqu\txmmword ptr [rsp+24], xmm7\n");
+        }
+
+    // Clear xmm0-xmm5, then restore (win64) or clear xmm6 and xmm7.
+    String* cryptoClearXmm(void)
+        {
+        String* o = new String();
+        for (u32 r = (u32)0; r < (u32)6; r = r + (u32)1)
+            o.appendFormat("\tpxor\txmm%u, xmm%u\n", r, r);
+        if (_win64)
+            o.appendCString("\tmovdqu\txmm6, xmmword ptr [rsp+8]\n\tmovdqu\txmm7, xmmword ptr [rsp+24]\n");
+        else
+            o.appendCString("\tpxor\txmm6, xmm6\n\tpxor\txmm7, xmm7\n");
+        return o;
+        }
+
+    // Encrypt blocks xmm0..xmm(nb-1) under the FIPS 197 schedule at rk, r10
+    // pointing at its last round key: key 0 by PXOR, then AESENC with each
+    // middle key, 13 from r10-208 at 14 rounds, 11 from r10-176 at 12, 9
+    // from r10-144 at 10 (rn the rounds; public, so a branch on it is fine),
+    // and AESENCLAST with the last. Each key passes through xmm4.
+    String* cryptoAesBlocks(u32 nb, u8* L, u8* rk, u8* rn)
+        {
+        String* o = String.withFormat("\tmovdqu\txmm4, xmmword ptr [%s]\n", rk);
+        for (u32 b = (u32)0; b < nb; b = b + (u32)1)
+            o.appendFormat("\tpxor\txmm%u, xmm4\n", b);
+        o.appendFormat("\tcmp\t%s, 12\n\tjb\t.Lxcaes_%s10\n\tje\t.Lxcaes_%s12\n", rn, L, L);
+        for (u32 k = (u32)13; k >= (u32)1; k = k - (u32)1)
+            {
+            if (k == (u32)11)
+                o.appendFormat(".Lxcaes_%s12:\n", L);
+            if (k == (u32)9)
+                o.appendFormat(".Lxcaes_%s10:\n", L);
+            o.appendFormat("\tmovdqu\txmm4, xmmword ptr [r10-%u]\n", k * (u32)16);
+            for (u32 b = (u32)0; b < nb; b = b + (u32)1)
+                o.appendFormat("\taesenc\txmm%u, xmm4\n", b);
+            }
+        o.appendCString("\tmovdqu\txmm4, xmmword ptr [r10]\n");
+        for (u32 b = (u32)0; b < nb; b = b + (u32)1)
+            o.appendFormat("\taesenclast\txmm%u, xmm4\n", b);
+        return o;
+        }
+
+    // aes_ctr(roundKeys, rounds, counter, src, dst, blocks): System V's rdi,
+    // esi, rdx, rcx, r8, r9d; win64's rcx, edx, r8, r9, then the stack above
+    // the home space, read into r11 and eax. The counter lives in xmm6 with
+    // each 32-bit lane in host order (PSHUFB by the mask in xmm7), so the
+    // last lane steps by PADDD of xmm5 = {0, 0, 0, 1}, mod 2^32, and the same
+    // PSHUFB gives each block. Four blocks at a time in xmm0-xmm3, then one;
+    // every block's source is read before its output is written, so src ==
+    // dst is fine. The next counter is stored back.
+    String* cryptoAesCtrKernel(void)
+        {
+        u8* rk = _win64 ? "rcx" : "rdi";
+        u8* rn = _win64 ? "edx" : "esi";
+        u8* cp = _win64 ? "r8" : "rdx";
+        u8* sr = _win64 ? "r9" : "rcx";
+        u8* ds = _win64 ? "r11" : "r8";
+        u8* nb = _win64 ? "eax" : "r9d";
+        String* o = String.withCString("\t.text\n\t.p2align 4\n__xc_k_aes_ctr:\n");
+        if (_win64)
+            o.appendCString("\tmov\tr11, qword ptr [rsp+40]\n\tmov\teax, dword ptr [rsp+48]\n");
+        o.appendFormat("\ttest\t%s, %s\n\tjz\t.Lxcaes_ret\n", nb, nb);
+        o.append(cryptoSaveXmm());
+        o.append(cryptoMask((u32)7, (u32)5, "0x0405060700010203", "0x0C0D0E0F08090A0B"));
+        o.appendFormat("\tmov\tr10d, 1\n\tmovq\txmm5, r10\n\tpshufd\txmm5, xmm5, 21\n"
+                       "\tmovdqu\txmm6, xmmword ptr [%s]\n\tpshufb\txmm6, xmm7\n"
+                       "\tmov\tr10d, %s\n\tshl\tr10, 4\n\tadd\tr10, %s\n"
+                       "\tcmp\t%s, 4\n\tjb\t.Lxcaes_tail\n.Lxcaes_four:\n", cp, rn, rk, nb);
+        for (u32 b = (u32)0; b < (u32)4; b = b + (u32)1)
+            o.appendFormat("\tmovdqa\txmm%u, xmm6\n\tpshufb\txmm%u, xmm7\n\tpaddd\txmm6, xmm5\n", b, b);
+        o.append(cryptoAesBlocks((u32)4, "f", rk, rn));
+        for (u32 b = (u32)0; b < (u32)4; b = b + (u32)1)
+            {
+            if (b == (u32)0)
+                o.appendFormat("\tmovdqu\txmm4, xmmword ptr [%s]\n", sr);
+            else
+                o.appendFormat("\tmovdqu\txmm4, xmmword ptr [%s+%u]\n", sr, b * (u32)16);
+            o.appendFormat("\tpxor\txmm%u, xmm4\n", b);
+            }
+        for (u32 b = (u32)0; b < (u32)4; b = b + (u32)1)
+            {
+            if (b == (u32)0)
+                o.appendFormat("\tmovdqu\txmmword ptr [%s], xmm0\n", ds);
+            else
+                o.appendFormat("\tmovdqu\txmmword ptr [%s+%u], xmm%u\n", ds, b * (u32)16, b);
+            }
+        o.appendFormat("\tadd\t%s, 64\n\tadd\t%s, 64\n\tsub\t%s, 4\n\tcmp\t%s, 4\n\tjae\t.Lxcaes_four\n"
+                       ".Lxcaes_tail:\n\ttest\t%s, %s\n\tjz\t.Lxcaes_end\n.Lxcaes_one:\n"
+                       "\tmovdqa\txmm0, xmm6\n\tpshufb\txmm0, xmm7\n\tpaddd\txmm6, xmm5\n", sr, ds, nb, nb, nb, nb);
+        o.append(cryptoAesBlocks((u32)1, "o", rk, rn));
+        o.appendFormat("\tmovdqu\txmm4, xmmword ptr [%s]\n\tpxor\txmm0, xmm4\n\tmovdqu\txmmword ptr [%s], xmm0\n"
+                       "\tadd\t%s, 16\n\tadd\t%s, 16\n\tsub\t%s, 1\n\tjnz\t.Lxcaes_one\n"
+                       ".Lxcaes_end:\n\tpshufb\txmm6, xmm7\n\tmovdqu\txmmword ptr [%s], xmm6\n", sr, ds, sr, ds, nb, cp);
+        o.append(cryptoClearXmm());
+        o.appendCString(".Lxcaes_ret:\n\tret\n");
+        return o;
+        }
+
+    // ghash(hTable, y, data, blocks): System V's rdi, rsi, rdx, ecx; win64's
+    // rcx, rdx, r8, r9d. y = (y ^ block) * H for each block. PSHUFB by the
+    // byte-reversing mask in xmm2 makes each 16 bytes one 128-bit value whose
+    // top bit is GCM's x^0, where four PCLMULQDQ give the 256-bit product
+    // xmm4:xmm3 shifted right by one bit. The product moves left a bit and
+    // reduces modulo x^128 + x^7 + x^2 + x + 1 by shifts in the same bit
+    // order (the carry-less multiplication white paper's gfmul). Y stays
+    // byte-reversed in xmm0 and H in xmm1 between blocks.
+    String* cryptoGhashKernel(void)
+        {
+        u8* hp = _win64 ? "rcx" : "rdi";
+        u8* yp = _win64 ? "rdx" : "rsi";
+        u8* dp = _win64 ? "r8" : "rdx";
+        u8* nb = _win64 ? "r9d" : "ecx";
+        String* o = String.withFormat("\t.text\n\t.p2align 4\n__xc_k_ghash:\n\ttest\t%s, %s\n\tjz\t.Lxcgh_ret\n", nb, nb);
+        o.append(cryptoSaveXmm());
+        o.append(cryptoMask((u32)2, (u32)3, "0x08090A0B0C0D0E0F", "0x0001020304050607"));
+        o.appendFormat("\tmovdqu\txmm1, xmmword ptr [%s]\n\tpshufb\txmm1, xmm2\n"
+                       "\tmovdqu\txmm0, xmmword ptr [%s]\n\tpshufb\txmm0, xmm2\n"
+                       ".Lxcgh_loop:\n\tmovdqu\txmm3, xmmword ptr [%s]\n\tpshufb\txmm3, xmm2\n\tpxor\txmm0, xmm3\n", hp, yp, dp);
+        o.appendCString("\tmovdqa\txmm3, xmm0\n\tpclmulqdq\txmm3, xmm1, 0\n"
+                        "\tmovdqa\txmm4, xmm0\n\tpclmulqdq\txmm4, xmm1, 17\n"
+                        "\tmovdqa\txmm5, xmm0\n\tpclmulqdq\txmm5, xmm1, 16\n"
+                        "\tpclmulqdq\txmm0, xmm1, 1\n\tpxor\txmm5, xmm0\n"
+                        "\tmovdqa\txmm0, xmm5\n\tpslldq\txmm0, 8\n\tpsrldq\txmm5, 8\n\tpxor\txmm3, xmm0\n\tpxor\txmm4, xmm5\n");
+        o.appendCString("\tmovdqa\txmm5, xmm3\n\tpsrld\txmm5, 31\n\tmovdqa\txmm6, xmm4\n\tpsrld\txmm6, 31\n"
+                        "\tpslld\txmm3, 1\n\tpslld\txmm4, 1\n\tmovdqa\txmm7, xmm5\n\tpsrldq\txmm7, 12\n"
+                        "\tpslldq\txmm6, 4\n\tpslldq\txmm5, 4\n\tpor\txmm3, xmm5\n\tpor\txmm4, xmm6\n\tpor\txmm4, xmm7\n");
+        o.appendCString("\tmovdqa\txmm5, xmm3\n\tpslld\txmm5, 31\n\tmovdqa\txmm6, xmm3\n\tpslld\txmm6, 30\n"
+                        "\tmovdqa\txmm7, xmm3\n\tpslld\txmm7, 25\n\tpxor\txmm5, xmm6\n\tpxor\txmm5, xmm7\n"
+                        "\tmovdqa\txmm6, xmm5\n\tpsrldq\txmm6, 4\n\tpslldq\txmm5, 12\n\tpxor\txmm3, xmm5\n"
+                        "\tmovdqa\txmm0, xmm3\n\tpsrld\txmm0, 1\n\tmovdqa\txmm5, xmm3\n\tpsrld\txmm5, 2\n"
+                        "\tmovdqa\txmm7, xmm3\n\tpsrld\txmm7, 7\n\tpxor\txmm0, xmm5\n\tpxor\txmm0, xmm7\n\tpxor\txmm0, xmm6\n"
+                        "\tpxor\txmm3, xmm0\n\tpxor\txmm4, xmm3\n\tmovdqa\txmm0, xmm4\n");
+        o.appendFormat("\tadd\t%s, 16\n\tsub\t%s, 1\n\tjnz\t.Lxcgh_loop\n"
+                       "\tpshufb\txmm0, xmm2\n\tmovdqu\txmmword ptr [%s], xmm0\n", dp, nb, yp);
+        o.append(cryptoClearXmm());
+        o.appendCString(".Lxcgh_ret:\n\tret\n");
+        return o;
         }
 
     // ── Frame ────────────────────────────────────────────────────────────

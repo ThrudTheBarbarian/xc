@@ -380,6 +380,8 @@ class X86Mn
         X86Mn.def(x86Xorpd, "xorpd"); X86Mn.def(x86Xorps, "xorps");
         X86Mn.def((u16)X86MN_VPMOVSXBD, "vpmovsxbd"); X86Mn.def((u16)X86MN_VPMOVZXBD, "vpmovzxbd");
         X86Mn.def((u16)X86MN_PUNPCKHBW, "punpckhbw"); X86Mn.def((u16)X86MN_PUNPCKLWD, "punpcklwd"); X86Mn.def((u16)X86MN_PUNPCKHWD, "punpckhwd");
+        X86Mn.def((u16)X86MN_PSHUFB, "pshufb"); X86Mn.def((u16)X86MN_AESENC, "aesenc"); X86Mn.def((u16)X86MN_AESENCLAST, "aesenclast");
+        X86Mn.def((u16)X86MN_PCLMULQDQ, "pclmulqdq"); X86Mn.def((u16)X86MN_PSLLDQ, "pslldq"); X86Mn.def((u16)X86MN_PSRLDQ, "psrldq");
         }
 
     // The number of a mnemonic, or x86Unknown for one no encoder tests.
@@ -3284,6 +3286,19 @@ class X86Mn
             _hit = true;
             return;
             }
+        // pclmulqdq xmm, xmm/m128, imm8: 66 0F 3A 44 /r ib (#1794).
+        if (mc == (u16)X86MN_PCLMULQDQ && a != (XOperand*)0 && b != (XOperand*)0 && opAt((u32)2) != (XOperand*)0 && opAt((u32)2).kind() == (u32)OP_IMM)
+            {
+            e8((u32)$66);
+            eRex(false, (i32)a.reg(), b.index(), b.rmReg(), false);
+            e8((u32)$0F);
+            e8((u32)$3A);
+            e8((u32)$44);
+            eModRM(a.reg(), b);
+            e8((u32)opAt((u32)2).imm() & (u32)$FF);
+            _hit = true;
+            return;
+            }
         u32 si = sseShiftI(mc);
         if (si != (u32)$FFFF_FFFF && a != (XOperand*)0 && b != (XOperand*)0 && a.kind() == (u32)OP_REG && b.kind() == (u32)OP_IMM)
             {
@@ -3635,6 +3650,14 @@ class X86Mn
             return (u32)$663D;
         if (mc == x86Pminsd)
             return (u32)$6639;
+        // The Crypto framework's kernels (#1794): SSSE3's byte shuffle and
+        // AES-NI's middle and last rounds.
+        if (mc == (u16)X86MN_PSHUFB)
+            return (u32)$6600;
+        if (mc == (u16)X86MN_AESENC)
+            return (u32)$66DC;
+        if (mc == (u16)X86MN_AESENCLAST)
+            return (u32)$66DD;
         return (u32)$FFFF_FFFF;
         }
 
@@ -3666,6 +3689,11 @@ class X86Mn
             return (u32)$7302;
         if (mc == x86Psllq)
             return (u32)$7306;
+        // The whole register by bytes (#1794).
+        if (mc == (u16)X86MN_PSRLDQ)
+            return (u32)$7303;
+        if (mc == (u16)X86MN_PSLLDQ)
+            return (u32)$7307;
         return (u32)$FFFF_FFFF;
         }
 
