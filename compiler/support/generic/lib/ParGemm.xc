@@ -25,6 +25,7 @@
 // of the kernel. The sizes below were measured (private:docs/Design/
 // xc-tensor-framework.md, step T4a).
 #import "Foundation.xc"
+#import "Math.xc"
 // The par runtime's ParChunk, which a product's chunk is. In a program Par.xc
 // imports this file before declaring it, and this import is then a no-op: the
 // unit has it already. Read on its own (the sema, ast and IR differentials
@@ -86,6 +87,11 @@ i32 open(u8* path, i32 flags, ...);   // variadic, as C declares it (FileHandle 
 i32 read(i32 fd, u8* buf, i32 len);
 i32 close(i32 fd);
 #endif
+
+// The fused products ParGemm.swigluW and ParGemm.swigluGemm have run in this
+// process (a test reads them).
+i64 gParSwiGluRuns;
+i64 gParSwiGluGemmRuns;
 
 class ParGemm : ParChunk
     {
@@ -701,6 +707,110 @@ class ParGemm : ParChunk
         else
             Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
         g.release();
+        }
+
+    // Inference.swigluLinear with row-contiguous weights (#2213): out =
+    // swiglu(x times gate^T, x times up^T) with both products and the
+    // activation in one dispatch over blocks of outputs, and the bits of
+    // the three separate calls (the gate's outputs into out, the up's into
+    // a scratch block, by ParSkinny's kernels and loops, then each element
+    // replaced by gate / (1.0f + exp(-gate)) * up). Both weights
+    // row-contiguous (k stride 1), the same element type (wt 0 f32, 1
+    // bf16, 2 f16); out's columns contiguous (jc 1). `how` as skinnyW:
+    // bit 0 the 64 lanes (skinnyW's speed order), bit 1 on the calling
+    // thread, bit 2 the caller holds the par runtime. False for another
+    // layout.
+    static bool swigluW(u32 wt, pointer x, i64 ox, i64 yx, i64 kx,
+                        pointer wg, i64 owg, i64 jwg, pointer wu, i64 owu, i64 jwu,
+                        pointer c, i64 oc, i64 yc, i64 jc, i64 m, i64 n, i64 kk, u32 how)
+        {
+        if (m <= (i64)0 || n <= (i64)0 || wt > (u32)2 || jc != (i64)1)
+            return false;
+        gParSwiGluRuns = gParSwiGluRuns + (i64)1;
+        // As skinnyW: the 64 lanes take every row in one pass (up to 15
+        // rows, the scratch block's bound below; more go 8 rows a pass,
+        // the same sums), else up to 8 rows of x a pass.
+        if ((how & (u32)1) != (u32)0 && m <= (i64)15)
+            {
+            ParGemm.swigluW8(wt, x, ox, yx, kx, wg, owg, jwg, wu, owu, jwu,
+                             c, oc, yc, jc, m, n, kk, how);
+            return true;
+            }
+        for (i64 i0 = (i64)0; i0 < m; i0 = i0 + (i64)8)
+            {
+            i64 mm = m - i0 < (i64)8 ? m - i0 : (i64)8;
+            ParGemm.swigluW8(wt, x, ox + i0 * yx, yx, kx, wg, owg, jwg, wu, owu, jwu,
+                             c, oc + i0 * yc, yc, jc, mm, n, kk, how);
+            }
+        return true;
+        }
+
+    static void swigluW8(u32 wt, pointer x, i64 ox, i64 yx, i64 kx,
+                         pointer wg, i64 owg, i64 jwg, pointer wu, i64 owu, i64 jwu,
+                         pointer c, i64 oc, i64 yc, i64 jc, i64 m, i64 n, i64 kk, u32 how)
+        {
+        ParSwiGLU* s = new ParSwiGLU();
+        ParSkinny* g = new ParSkinny();
+        ParSkinny* u = new ParSkinny();
+        bool lanes = (how & (u32)1) != (u32)0;
+        g._lanes = lanes; g._esz = (u32)4; g._wt = wt;
+        g._w = wg; g._ow = owg; g._jw = jwg; g._kw = (i64)1;
+        g._c = c; g._oc = oc; g._yc = yc; g._jc = jc;
+        g._m = m; g._n = n; g._kk = kk;
+        u._lanes = lanes; u._esz = (u32)4; u._wt = wt;
+        u._w = wu; u._ow = owu; u._jw = jwu; u._kw = (i64)1;
+        u._c = (pointer)0; u._oc = (i64)0; u._yc = (i64)0; u._jc = (i64)1;
+        u._m = m; u._n = n; u._kk = kk;
+        // x's rows as they lie where they are contiguous, else one copy (as
+        // skinnyW8; both products read it)
+        if (kx == (i64)1 && (m == (i64)1 || yx == kk))
+            {
+            g._x = (pointer)((u8*)x + (u64)ox * (u64)4);
+            g._xLent = true;
+            }
+        else
+            {
+            g._x = ParGemm._alloc((u64)(m * (kk > (i64)0 ? kk : (i64)1)) * (u64)4);
+            if (g._x == (pointer)0)
+                return;
+            for (i64 i = (i64)0; i < m; i = i + (i64)1)
+                for (i64 k = (i64)0; k < kk; k = k + (i64)1)
+                    *(u32*)((u8*)g._x + (u64)(i * kk + k) * (u64)4) = *(u32*)((u8*)x + (u64)(ox + i * yx + k * kx) * (u64)4);
+            }
+        bool kkern = lanes ? g.useLanesKernel() : g.useKernel();
+        g._jb = kkern ? (i64)64 : (i64)8;
+        u._jb = g._jb;
+        u._kern = g._kern;
+        u._xk = g._xk;
+        u._x = g._x;
+        u._xLent = true;
+        g._blocks = (n + g._jb - (i64)1) / g._jb;
+        u._blocks = g._blocks;
+        g._items = m * n * kk < (i64)65536 || (how & (u32)2) != (u32)0 ? (i64)1 : g._blocks;
+        // The lanes kernel's items each at least 2^19 multiply-adds (as
+        // skinnyW8).
+        if (g._kern && lanes && g._items > (i64)1)
+            {
+            i64 want = m * n * kk / (i64)524288;
+            if (want < (i64)1)
+                want = (i64)1;
+            if (want < g._items)
+                g._items = want;
+            }
+        u._items = g._items;
+        s._g = g; s._u = u; s._c = c; s._oc = oc; s._yc = yc;
+        s._ib = g._jb; s._nb = g._blocks; s._items = g._items; s._m = m; s._n = n;
+        if (g._items <= (i64)1)
+            {
+            s.lo = (i64)0;
+            s.hi = (i64)1;
+            s.run();
+            }
+        else if ((how & (u32)4) != (u32)0)
+            Par.runCpu((ParChunk*)s, (i64)0, s._items);
+        else
+            Par.runCpuShared((ParChunk*)s, (i64)0, s._items);
+        s.release();
         }
 
 #if PAR_MATMUL
@@ -1516,6 +1626,46 @@ class ParSkinny : ParChunk
         return ok;
         }
 
+    // The outputs [j0, j1) of this product: the kernel's passes first, the
+    // loops for the rest.
+    void runRange(i64 j0, i64 j1)
+        {
+        if (_lanes)
+            {
+            i64 jl = _kern ? j0 + lanesKernel(j0, j1) : j0;
+            if (jl >= j1)
+                return;
+            if (_wt == (u32)1)
+                lanesBf(jl, j1);
+            else if (_wt == (u32)2)
+                lanesH(jl, j1);
+            else
+                lanes32(jl, j1);
+            }
+        else if (_kw == (i64)1)
+            {
+            i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
+            if (jk >= j1)
+                return;
+            if (_wt == (u32)1)
+                rowsBf(jk, j1);
+            else if (_wt == (u32)2)
+                rowsH(jk, j1);
+            else if (_esz == (u32)4)
+                rows32(jk, j1);
+            else
+                rows64(jk, j1);
+            }
+        else if (_esz == (u32)4)
+            {
+            i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
+            if (jk < j1)
+                cols32(jk, j1);
+            }
+        else
+            cols64(j0, j1);
+        }
+
     void run(void)
         {
         i64 b0 = lo * _blocks / _items;
@@ -1524,43 +1674,22 @@ class ParSkinny : ParChunk
             {
             i64 j0 = b * _jb;
             i64 j1 = j0 + _jb < _n ? j0 + _jb : _n;
-            if (_lanes)
-                {
-                // the kernel's passes first, the loops for the rest
-                i64 jl = _kern ? j0 + lanesKernel(j0, j1) : j0;
-                if (jl >= j1)
-                    continue;
-                if (_wt == (u32)1)
-                    lanesBf(jl, j1);
-                else if (_wt == (u32)2)
-                    lanesH(jl, j1);
-                else
-                    lanes32(jl, j1);
-                }
-            else if (_kw == (i64)1)
-                {
-                // the kernel's passes first, the loops for the rest
-                i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
-                if (jk >= j1)
-                    continue;
-                if (_wt == (u32)1)
-                    rowsBf(jk, j1);
-                else if (_wt == (u32)2)
-                    rowsH(jk, j1);
-                else if (_esz == (u32)4)
-                    rows32(jk, j1);
-                else
-                    rows64(jk, j1);
-                }
-            else if (_esz == (u32)4)
-                {
-                i64 jk = _kern ? j0 + kernel(j0, j1) : j0;
-                if (jk < j1)
-                    cols32(jk, j1);
-                }
-            else
-                cols64(j0, j1);
+            runRange(j0, j1);
             }
+        }
+
+    // A copy for another thread of a run, sharing this one's read-only x
+    // and kernel x (ParSwiGLU runs both a gate and an up product from them).
+    ParSkinny* copySkinny(void)
+        {
+        ParSkinny* g = new ParSkinny();
+        g._esz = _esz; g._wt = _wt; g._lanes = _lanes;
+        g._x = _x; g._xLent = true; g._xk = _xk;
+        g._w = _w; g._ow = _ow; g._jw = _jw; g._kw = _kw;
+        g._c = _c; g._oc = _oc; g._yc = _yc; g._jc = _jc;
+        g._m = _m; g._n = _n; g._kk = _kk;
+        g._jb = _jb; g._blocks = _blocks; g._items = _items; g._kern = _kern;
+        return g;
         }
 
     // Row-contiguous weight, outputs [j0, j1): each its own chain over k,
@@ -1977,6 +2106,92 @@ class ParSkinny : ParChunk
     u8* parName(void)
         {
         return "matmul";
+        }
+    }
+
+// ParGemm.swigluW's work items: blocks of outputs, the gate and up products
+// and the activation in one dispatch (#2213). Each block writes the gate
+// product's outputs [j0, j1) into the caller's out and the up product's
+// into a scratch block of the same shape with ParSkinny's own kernels and
+// loops (so the same orders and the same bits as two separate products,
+// which per output depend on nothing but its weight row and x), then
+// replaces each element by swiglu(gate, up): gate / (1.0f + exp(-gate)) *
+// up, one rounding a step, as Inference.swiglu computes it.
+class ParSwiGLU : ParChunk
+    {
+    ParSkinny* _g;   // the gate product, writing the caller's out
+    ParSkinny* _u;   // the up product, writing a scratch block; x and xk shared with _g
+    pointer _c;      // out
+    i64 _oc;
+    i64 _yc;
+    i64 _ib;         // outputs a block
+    i64 _nb;         // blocks
+    i64 _items;
+    i64 _m;
+    i64 _n;
+
+    void run(void)
+        {
+        i64 b0 = lo * _nb / _items;
+        i64 b1 = hi * _nb / _items;
+        f32* out = (f32*)_c;
+        // The up product of a block: at most 15 rows by 64 outputs (the 64
+        // lanes' single pass) or 8 by 64 (the plain loops' 8-row passes).
+        f32 tmp[1024];
+        for (i64 b = b0; b < b1; b = b + (i64)1)
+            {
+            i64 j0 = b * _ib;
+            i64 j1 = j0 + _ib < _n ? j0 + _ib : _n;
+            i64 w = j1 - j0;
+            if (w <= (i64)0)
+                continue;
+            _g.runRange(j0, j1);
+            _u._c = (pointer)&tmp[0];
+            _u._oc = (i64)0 - j0;
+            _u._yc = w;
+            _u._jc = (i64)1;
+            _u.runRange(j0, j1);
+            for (i64 i = (i64)0; i < _m; i = i + (i64)1)
+                {
+                f32* o = out + _oc + i * _yc + j0;
+                f32* t = &tmp[i * w];
+                for (i64 j = (i64)0; j < w; j = j + (i64)1)
+                    {
+                    f32 gv = o[j];
+                    o[j] = (gv / ((f32)1.0 + Math.exp(-gv))) * t[j];
+                    }
+                }
+            }
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParSwiGLU* s = new ParSwiGLU();
+        s._g = _g.copySkinny();
+        s._u = _u.copySkinny();
+        s._c = _c; s._oc = _oc; s._yc = _yc;
+        s._ib = _ib; s._nb = _nb; s._items = _items;
+        s._m = _m; s._n = _n;
+        return (ParChunk*)s;
+        }
+
+    void merge(ParChunk* other)
+        {
+        }
+
+    // Frees the one x and kernel x copy the proto's _g owns; the _u that
+    // shared them owns nothing.
+    void release(void)
+        {
+        _g.release();
+        _u._x = (pointer)0;
+        _u._xk = (pointer)0;
+        _u._xLent = true;
+        }
+
+    u8* parName(void)
+        {
+        return "swiglu linear";
         }
     }
 
@@ -2940,10 +3155,15 @@ class ParLinGemmT : ParChunk
     // cache line at a time.
     void transposeX(void)
         {
-        f32* s_ = (f32*)_x;
-        f32* d_ = (f32*)_xt;
-        u64 m_ = (u64)_m;
-        u64 yx_ = (u64)_yx;
+        ParLinGemmT.transX(_x, _xt, _m, _yx, lo, hi);
+        }
+
+    static void transX(pointer x, pointer xt, i64 m, i64 yx, i64 lo, i64 hi)
+        {
+        f32* s_ = (f32*)x;
+        f32* d_ = (f32*)xt;
+        u64 m_ = (u64)m;
+        u64 yx_ = (u64)yx;
         u64 hi_ = (u64)hi;
         for (u64 kb = (u64)lo; kb < hi_; kb = kb + 16)
             {
@@ -2978,6 +3198,171 @@ class ParLinGemmT : ParChunk
         }
     }
 
+// ParGemm.swigluGemm: the gate and up products with a weight whose rows
+// run along k (as ParLinGemmT, one block of the weights' rows at a time)
+// and the activation per block (#2213): each block's gate products go into
+// this chunk's buffer, its up products into another, each by the same
+// kernel call on the same x^T as a separate product (so the same bits),
+// then each element is replaced by gate / (1.0f + exp(-gate)) * up, as
+// Inference.swiglu computes it. The work items share out runs of blocks.
+class ParSwiGLUGemmT : ParChunk
+    {
+    pointer _k;     // the tile function
+    pointer _x;     // x: m rows of kk, stride _yx
+    pointer _xt;    // x^T: kk rows of m
+    pointer _wg;    // the gate weight, row j at _wg + j * _jwg
+    pointer _wu;    // the up weight, row j at _wu + j * _jwu
+    pointer _c;     // out, strides _yc and _jc
+    u32 _wt;
+    i64 _yx;
+    i64 _jwg;
+    i64 _jwu;
+    i64 _yc;
+    i64 _jc;
+    i64 _m;
+    i64 _n;
+    i64 _kk;
+    i64 _nb;        // the weights' rows a block
+    i64 _blocks;
+    i64 _items;
+    bool _trans;    // this pass transposes x (items: runs of k), not the product
+    i32 _fail;
+
+    void run(void)
+        {
+        if (_trans)
+            {
+            ParLinGemmT.transX(_x, _xt, _m, _yx, lo, hi);
+            return;
+            }
+        i64 b0 = lo * _blocks / _items;
+        i64 b1 = hi * _blocks / _items;
+        if (b1 <= b0)
+            return;
+        u64 rows = (u64)(_nb < _n ? _nb : _n);
+        pointer wb = _wt == (u32)0 ? (pointer)0 : ParGemm._alloc(rows * (u64)_kk * (u64)4);
+        pointer cg = ParGemm._alloc(rows * (u64)_m * (u64)4);
+        pointer cu = ParGemm._alloc(rows * (u64)_m * (u64)4);
+        if ((_wt != (u32)0 && wb == (pointer)0) || cg == (pointer)0 || cu == (pointer)0)
+            {
+            _fail = (i32)1;
+            if (wb != (pointer)0)
+                ParGemm._release(wb);
+            if (cg != (pointer)0)
+                ParGemm._release(cg);
+            if (cu != (pointer)0)
+                ParGemm._release(cu);
+            return;
+            }
+        u64 m_ = (u64)_m;
+        u64 yc_ = (u64)_yc;
+        u64 jc_ = (u64)_jc;
+        for (i64 b = b0; b < b1; b = b + (i64)1)
+            {
+            i64 j0 = b * _nb;
+            i64 nr = _n - j0 < _nb ? _n - j0 : _nb;
+            u64 nr_ = (u64)nr;
+            pointer a = wb;
+            i64 lda = _kk;
+            if (_wt == (u32)0)
+                {
+                a = (pointer)((f32*)_wg + j0 * _jwg);
+                lda = _jwg;
+                }
+            else
+                widenW(wb, _wg, _jwg, j0, nr);
+            if (!ParGemm.call(_k, a, _xt, cg, nr_ | (m_ << (u64)32), (u32)_kk, (u32)lda, (u32)_m, (u32)_m))
+                {
+                _fail = (i32)1;
+                break;
+                }
+            a = wb;
+            lda = _kk;
+            if (_wt == (u32)0)
+                {
+                a = (pointer)((f32*)_wu + j0 * _jwu);
+                lda = _jwu;
+                }
+            else
+                widenW(wb, _wu, _jwu, j0, nr);
+            if (!ParGemm.call(_k, a, _xt, cu, nr_ | (m_ << (u64)32), (u32)_kk, (u32)lda, (u32)_m, (u32)_m))
+                {
+                _fail = (i32)1;
+                break;
+                }
+            f32* sg = (f32*)cg;
+            f32* su = (f32*)cu;
+            f32* d_ = (f32*)_c;
+            for (u64 i = 0; i < m_; i++)
+                {
+                f32* dr = d_ + i * yc_ + (u64)j0 * jc_;
+                for (u64 j = 0; j < nr_; j++)
+                    {
+                    f32 gv = sg[j * m_ + i];
+                    dr[j * jc_] = (gv / ((f32)1.0 + Math.exp(-gv))) * su[j * m_ + i];
+                    }
+                }
+            }
+        if (wb != (pointer)0)
+            ParGemm._release(wb);
+        ParGemm._release(cg);
+        ParGemm._release(cu);
+        }
+
+    // Rows [j0, j0 + nr) of the weight at w (row stride jw) widened into wb,
+    // rows of kk. (The fields in locals, so the loops vectorise.)
+    void widenW(pointer wb, pointer w, i64 jw, i64 j0, i64 nr)
+        {
+        f32* d_ = (f32*)wb;
+        u64 k_ = (u64)_kk;
+        u64 jw_ = (u64)jw;
+        u64 nr_ = (u64)nr;
+        if (_wt == (u32)1)
+            {
+            bf16* s_ = (bf16*)w + (u64)j0 * jw_;
+            for (u64 j = 0; j < nr_; j++)
+                {
+                f32* dr = d_ + j * k_;
+                bf16* sr = s_ + j * jw_;
+                for (u64 k = 0; k < k_; k++)
+                    dr[k] = (f32)sr[k];
+                }
+            }
+        else
+            {
+            f16* s_ = (f16*)w + (u64)j0 * jw_;
+            for (u64 j = 0; j < nr_; j++)
+                {
+                f32* dr = d_ + j * k_;
+                f16* sr = s_ + j * jw_;
+                for (u64 k = 0; k < k_; k++)
+                    dr[k] = (f32)sr[k];
+                }
+            }
+        }
+
+    ParChunk* copyChunk(void)
+        {
+        ParSwiGLUGemmT* g = new ParSwiGLUGemmT();
+        g._k = _k; g._x = _x; g._xt = _xt; g._wg = _wg; g._wu = _wu; g._c = _c; g._wt = _wt;
+        g._yx = _yx; g._jwg = _jwg; g._jwu = _jwu; g._yc = _yc; g._jc = _jc;
+        g._m = _m; g._n = _n; g._kk = _kk; g._nb = _nb; g._blocks = _blocks;
+        g._items = _items; g._trans = _trans; g._fail = (i32)0;
+        return (ParChunk*)g;
+        }
+
+    void merge(ParChunk* other)
+        {
+        if (((ParSwiGLUGemmT*)other)._fail != (i32)0)
+            _fail = (i32)1;
+        }
+
+    u8* parName(void)
+        {
+        return "matmul";
+        }
+    }
+
 #endif
 
 // The products ParGemm.linearGemm has run in this process (a test reads it).
@@ -2988,6 +3373,16 @@ class ParGemm (LinearGemm)
     static i64 gemmRuns(void)
         {
         return gParLinGemmRuns;
+        }
+
+    static i64 swigluWRuns(void)
+        {
+        return gParSwiGluRuns;
+        }
+
+    static i64 swigluGemmRuns(void)
+        {
+        return gParSwiGluGemmRuns;
         }
 
     // Inference.linear under speed at 16 rows and more: x f32 [m, k] (rows
@@ -3136,5 +3531,106 @@ class ParGemm (LinearGemm)
             gParLinGemmRuns = gParLinGemmRuns + (i64)1;
         return ok;
         }
+
+    // swigluGemm's work: as linearGemmT, the gate's and up's blocks of rows
+    // through the matrix kernel into two buffers and the activation per
+    // block, in one pass over the blocks (ParSwiGLUGemmT). Both weights
+    // row-contiguous along k with the same element type.
+    static bool swigluGemmT(pointer k, u32 wt, pointer x, i64 yx, pointer wg, i64 jwg,
+                            pointer wu, i64 jwu, pointer c, i64 yc, i64 jc, i64 m, i64 n, i64 kk)
+        {
+        pointer xt = ParGemm._alloc((u64)(kk * m) * (u64)4);
+        if (xt == (pointer)0)
+            return false;
+        ParGemm.fetch(x, wg, c);
+        Par.sync(wu);
+        ParSwiGLUGemmT* g = new ParSwiGLUGemmT();
+        g._k = k; g._x = x; g._xt = xt; g._wg = wg; g._wu = wu; g._c = c; g._wt = wt;
+        g._yx = yx; g._jwg = jwg; g._jwu = jwu; g._yc = yc; g._jc = jc;
+        g._m = m; g._n = n; g._kk = kk; g._fail = (i32)0;
+        g._trans = true;
+        if (kk * m < (i64)65536)
+            {
+            g.lo = (i64)0;
+            g.hi = kk;
+            g.run();
+            }
+        else
+            Par.runCpuShared((ParChunk*)g, (i64)0, kk);
+        g._trans = false;
+        g._nb = (i64)64;
+        g._blocks = (n + g._nb - (i64)1) / g._nb;
+        i64 cap = (i64)ParGemm.workers((u64)m * (u64)n * (u64)kk, (u32)4);
+        i64 want = cap > (i64)0 ? cap : (i64)Par.threads();
+        g._items = g._blocks < want ? g._blocks : want;
+        // the kernel's one-time choices on this thread, before any other
+        // thread calls it (as linearGemmT; either product's first run does it)
+        if (g._items <= (i64)1 || m * n * kk < (i64)1048576)
+            {
+            g._items = (i64)1;
+            g.lo = (i64)0;
+            g.hi = (i64)1;
+            g.run();
+            }
+        else if (gParLinGemmRuns > (i64)0 || gParSwiGluGemmRuns > (i64)0)
+            Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+        else
+            {
+            ParSwiGLUGemmT* h = (ParSwiGLUGemmT*)g.copyChunk();
+            h._blocks = (i64)1;
+            h._items = (i64)1;
+            h.lo = (i64)0;
+            h.hi = (i64)1;
+            h.run();
+            g._fail = h._fail;
+            if (g._fail == (i32)0)
+                {
+                // the rest of the blocks, the first one skipped
+                u64 es = wt == (u32)0 ? (u64)4 : (u64)2;
+                g._wg = (pointer)((u8*)wg + (u64)(g._nb * jwg) * es);
+                g._wu = (pointer)((u8*)wu + (u64)(g._nb * jwu) * es);
+                g._c = (pointer)((f32*)c + g._nb * jc);
+                g._n = n - g._nb;
+                g._blocks = g._blocks - (i64)1;
+                if (g._items > g._blocks)
+                    g._items = g._blocks;
+                if (g._blocks > (i64)0)
+                    Par.runCpuShared((ParChunk*)g, (i64)0, g._items);
+                }
+            }
+        ParGemm._release(xt);
+        bool ok = g._fail == (i32)0;
+        if (ok)
+            gParSwiGluGemmRuns = gParSwiGluGemmRuns + (i64)1;
+        return ok;
+        }
 #endif
+
+    // Inference.swigluLinear at 16 rows and more under speed (#2213): x f32
+    // [m, k] (rows contiguous, stride yx) with two row-contiguous weights
+    // (both kw 1, wt 0 f32, 1 bf16, 2 f16) into out f32 [m, n] (strides yc,
+    // jc). On arm64 the two products and the activation
+    // run in one pass over the weights' blocks of rows (swigluGemmT), the
+    // bits of Inference.linear twice and Inference.swiglu. False where it
+    // does not take them (another target, a weight laid out otherwise, an
+    // index past 31 bits, no memory, the kernel declining): the caller runs
+    // the three calls then, which is exact on every target.
+    static bool swigluGemm(u32 wt, pointer x, i64 yx, pointer wg, i64 jwg, pointer wu, i64 jwu,
+                           pointer c, i64 yc, i64 jc, i64 m, i64 n, i64 kk)
+        {
+#if ARCH_arm64 && !OS_ios && !OS_android
+        pointer k = (pointer)&_xt_lin_tile_f32;
+        i64 lim = (i64)2147483647;
+        if (m <= (i64)0 || n <= (i64)0 || kk <= (i64)0 || wt > (u32)2 || m >= lim || n >= lim || kk >= lim
+            || yx >= lim || (m - (i64)1) * yx + kk >= lim || kk * n >= lim || kk * m >= lim)
+            return false;
+        if (!(jwg >= kk && (n - (i64)1) * jwg + kk < lim))
+            return false;
+        if (!(jwu >= kk && (n - (i64)1) * jwu + kk < lim))
+            return false;
+        return ParGemm.swigluGemmT(k, wt, x, yx, wg, jwg, wu, jwu, c, yc, jc, m, n, kk);
+#else
+        return false;
+#endif
+        }
     }

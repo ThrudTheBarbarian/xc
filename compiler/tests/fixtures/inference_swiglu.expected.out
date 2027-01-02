@@ -1,0 +1,32 @@
+f32 accuracy, below 16 rows: 0 differ, fused as expected
+f32 accuracy, 16 rows and more: 0 differ, matrix path as expected
+f32 accuracy, transposed weights: 0 differ, fused as expected
+f32 accuracy, strided x: 0 differ, fused as expected
+f32 accuracy, strided out: 0 differ, fused as expected
+f32 speed, below 16 rows: 0 differ, fused as expected
+f32 speed, 16 rows and more: 0 differ, matrix path as expected
+f32 speed, transposed weights: 0 differ, fused as expected
+f32 speed, strided x: 0 differ, fused as expected
+f32 speed, strided out: 0 differ, fused as expected
+bf16 accuracy, below 16 rows: 0 differ, fused as expected
+bf16 accuracy, 16 rows and more: 0 differ, matrix path as expected
+bf16 accuracy, transposed weights: 0 differ, fused as expected
+bf16 accuracy, strided x: 0 differ, fused as expected
+bf16 accuracy, strided out: 0 differ, fused as expected
+bf16 speed, below 16 rows: 0 differ, fused as expected
+bf16 speed, 16 rows and more: 0 differ, matrix path as expected
+bf16 speed, transposed weights: 0 differ, fused as expected
+bf16 speed, strided x: 0 differ, fused as expected
+bf16 speed, strided out: 0 differ, fused as expected
+f16 accuracy, below 16 rows: 0 differ, fused as expected
+f16 accuracy, 16 rows and more: 0 differ, matrix path as expected
+f16 accuracy, transposed weights: 0 differ, fused as expected
+f16 accuracy, strided x: 0 differ, fused as expected
+f16 accuracy, strided out: 0 differ, fused as expected
+f16 speed, below 16 rows: 0 differ, fused as expected
+f16 speed, 16 rows and more: 0 differ, matrix path as expected
+f16 speed, transposed weights: 0 differ, fused as expected
+f16 speed, strided x: 0 differ, fused as expected
+f16 speed, strided out: 0 differ, fused as expected
+layer sizes accuracy: 0 differ
+layer sizes speed: 0 differ

@@ -44,6 +44,7 @@
 //     embedding           rows of a table gathered by token id
 //     argmax              the first index of the largest logit
 //     linear              x times w^T, w f32, f16 or bf16 [out, in] as stored
+//     swigluLinear        swiglu(linear(x, gate), linear(x, up)) in one pass
 //     l2Norm              each row divided by its length
 //     rmsNormGated        rmsNorm times silu(gate) (a gated DeltaNet's norm)
 //     sigmoid             1 / (1 + exp(-x)) (an attention output gate)
@@ -2104,6 +2105,173 @@ class Inference
     static tensor<f32, 2> linear(tensor<f32, 2> x, tensor<f16, 2> w)
         {
         return Inference.linear(x, w, false);
+        }
+
+    // swigluLinear: swiglu(linear(x, gate), linear(x, up)) with both
+    // products and the activation in one pass (#2213), the bits of those
+    // three calls in that order:
+    //
+    //     out[i, j] = g / (1.0 + Math.exp(-g)) * u
+    //         g = linear(x, gate)[i, j], u = linear(x, up)[i, j]
+    //
+    // gate and up of the same element type (f32, bf16 or f16), both [n, k];
+    // `speed` as linear's. Under the default order (accuracy), and under
+    // speed below 16 rows, with both weights' rows contiguous in memory
+    // (the usual [out, in] layout) and out's columns contiguous, the two
+    // products run as ParGemm.swigluW: blocks of outputs (64 with the
+    // kernel, 8 with the plain loops), each block's gate products straight
+    // into out and its up products into a block of scratch, then the
+    // activation per element — the same kernels and loops, and so the same
+    // per-output order, as the two linear calls, in one dispatch over the
+    // blocks instead of two. Under speed at 16 rows and more on arm64, with
+    // both weights' rows running along k (a Hugging Face [out, in] weight as
+    // stored), ParGemm.swigluGemm runs both products and the activation in
+    // one pass over blocks of the weights' rows by the matrix kernel: each
+    // block's gate and up products into two scratch buffers, then swiglu.
+    // Otherwise — a weight laid out otherwise (a transposed view, a copy
+    // needed), out whose columns are not contiguous, the matrix path on a
+    // target other than arm64, or 16 rows and more under speed where the
+    // matrix kernel takes the products by another route — it runs the three
+    // calls themselves, which is exact everywhere. The GPU's skinny kernel
+    // has no two-weight form: the fused skinny path is the CPU's, and the
+    // GPU's orders match the CPU's for the same `speed`, so the result is
+    // the same bits whichever device the three calls would have used.
+    // `out` may share x's storage (x is then copied first), as linear's.
+    static void _swiCheck(tensor<f32, 2> out, tensor<f32, 2> x, u64 gr, u64 gc, u64 ur, u64 uc)
+        {
+        u8* op = "Inference.swigluLinear";
+        _xt_inf_dim(op, "a row of gate", "elements", gc, "a row of x", x.shape(1));
+        _xt_inf_dim(op, "a row of up", "elements", uc, "a row of gate", gc);
+        _xt_inf_dim(op, "up", "rows", ur, "gate", gr);
+        _xt_inf_dim(op, "out", "rows", out.shape(0), "x", x.shape(0));
+        _xt_inf_dim(op, "a row of out", "elements", out.shape(1), "gate's rows", gr);
+        }
+    static bool _swiGemm(u32 wt, tensor<f32, 2> out, tensor<f32, 2> xs,
+                         pointer wg, u64 jwg, u64 kwg, pointer wu, u64 jwu, u64 kwu, u64 n)
+        {
+        if (kwg != (u64)1 || kwu != (u64)1)
+            return false;
+        return ParGemm.swigluGemm(wt, (pointer)xs.data(), (i64)xs.stride(0), wg, (i64)jwg, wu, (i64)jwu,
+                                  (pointer)out.data(), (i64)out.stride(0), (i64)out.stride(1),
+                                  (i64)xs.shape(0), (i64)n, (i64)xs.shape(1));
+        }
+    static bool _swiRun(u32 wt, tensor<f32, 2> out, tensor<f32, 2> xs,
+                        pointer wg, u64 jwg, u64 kwg, pointer wu, u64 jwu, u64 kwu, u64 n, bool speed)
+        {
+        if (kwg != (u64)1 || kwu != (u64)1)
+            return false;
+        return ParGemm.swigluW(wt, (pointer)xs.data(), (i64)0, (i64)xs.stride(0), (i64)1,
+                               wg, (i64)0, (i64)jwg, wu, (i64)0, (i64)jwu,
+                               (pointer)out.data(), (i64)0, (i64)out.stride(0), (i64)out.stride(1),
+                               (i64)xs.shape(0), (i64)n, (i64)xs.shape(1), speed ? (u32)1 : (u32)0);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up, bool speed)
+        {
+        Inference._swiCheck(out, x, gate.shape(0), gate.shape(1), up.shape(0), up.shape(1));
+        tensor<f32, 2> xs = Inference._linX(out, x, gate.shape(0), gate.shape(1));
+        u64 rows = xs.shape(0);
+        u64 n = gate.shape(0);
+        u64 kk = xs.shape(1);
+        if (n == 0 || rows == 0)
+            return;
+        if (speed && rows >= 16)
+            {
+            if (kk > 0 && Inference._swiGemm((u32)0, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                             (pointer)up.data(), up.stride(0), up.stride(1), n))
+                return;
+            }
+        else if (kk > 0 && Inference._swiRun((u32)0, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                            (pointer)up.data(), up.stride(0), up.stride(1), n, speed))
+            return;
+        tensor<f32, 2> g = Inference.linear(x, gate, speed);
+        tensor<f32, 2> u = Inference.linear(x, up, speed);
+        Inference.swiglu(out, g, u);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up, bool speed)
+        {
+        Inference._swiCheck(out, x, gate.shape(0), gate.shape(1), up.shape(0), up.shape(1));
+        tensor<f32, 2> xs = Inference._linX(out, x, gate.shape(0), gate.shape(1));
+        u64 rows = xs.shape(0);
+        u64 n = gate.shape(0);
+        u64 kk = xs.shape(1);
+        if (n == 0 || rows == 0)
+            return;
+        if (speed && rows >= 16)
+            {
+            if (kk > 0 && Inference._swiGemm((u32)1, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                             (pointer)up.data(), up.stride(0), up.stride(1), n))
+                return;
+            }
+        else if (kk > 0 && Inference._swiRun((u32)1, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                            (pointer)up.data(), up.stride(0), up.stride(1), n, speed))
+            return;
+        tensor<f32, 2> g = Inference.linear(x, gate, speed);
+        tensor<f32, 2> u = Inference.linear(x, up, speed);
+        Inference.swiglu(out, g, u);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up, bool speed)
+        {
+        Inference._swiCheck(out, x, gate.shape(0), gate.shape(1), up.shape(0), up.shape(1));
+        tensor<f32, 2> xs = Inference._linX(out, x, gate.shape(0), gate.shape(1));
+        u64 rows = xs.shape(0);
+        u64 n = gate.shape(0);
+        u64 kk = xs.shape(1);
+        if (n == 0 || rows == 0)
+            return;
+        if (speed && rows >= 16)
+            {
+            if (kk > 0 && Inference._swiGemm((u32)2, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                             (pointer)up.data(), up.stride(0), up.stride(1), n))
+                return;
+            }
+        else if (kk > 0 && Inference._swiRun((u32)2, out, xs, (pointer)gate.data(), gate.stride(0), gate.stride(1),
+                                            (pointer)up.data(), up.stride(0), up.stride(1), n, speed))
+            return;
+        tensor<f32, 2> g = Inference.linear(x, gate, speed);
+        tensor<f32, 2> u = Inference.linear(x, up, speed);
+        Inference.swiglu(out, g, u);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up)
+        {
+        Inference.swigluLinear(out, x, gate, up, false);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up)
+        {
+        Inference.swigluLinear(out, x, gate, up, false);
+        }
+    static void swigluLinear(tensor<f32, 2> out, tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up)
+        {
+        Inference.swigluLinear(out, x, gate, up, false);
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), gate.shape(0));
+        Inference.swigluLinear(out, x, gate, up, speed);
+        return out;
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), gate.shape(0));
+        Inference.swigluLinear(out, x, gate, up, speed);
+        return out;
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up, bool speed)
+        {
+        tensor<f32, 2> out = new tensor<f32, 2>(x.shape(0), gate.shape(0));
+        Inference.swigluLinear(out, x, gate, up, speed);
+        return out;
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f32, 2> gate, tensor<f32, 2> up)
+        {
+        return Inference.swigluLinear(x, gate, up, false);
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<bf16, 2> gate, tensor<bf16, 2> up)
+        {
+        return Inference.swigluLinear(x, gate, up, false);
+        }
+    static tensor<f32, 2> swigluLinear(tensor<f32, 2> x, tensor<f16, 2> gate, tensor<f16, 2> up)
+        {
+        return Inference.swigluLinear(x, gate, up, false);
         }
 
     // ── l2Norm, rmsNormGated, sigmoid ────────────────────────────────────
