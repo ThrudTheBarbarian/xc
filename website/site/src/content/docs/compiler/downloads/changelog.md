@@ -301,6 +301,13 @@ Everything since 1.1.
 
 ### Added
 
+- **BLAKE3 in the Crypto framework** (#2245). `Blake3.hash`, with 32 bytes
+  or any length of output, `Blake3.keyedHash` under a 32-byte key,
+  `Blake3.deriveKey` for a context string, and an incremental `Blake3` object
+  (`init`, `initKeyed` or `initDerive`, then `update` and `finalize`). It is
+  checked against every case of the BLAKE3 team's test vectors, in all three
+  modes and with extended output. See
+  [Cryptographic support](/compiler/language/crypto/#crypto-framework).
 - **An assignment target that reads a field through its getter is warned**
   (#2134). In `bx.p.a = 1` only `a` is written; `bx.p` is a read, so a getter
   `p()` is called and the write lands in what it returns. xcc now warns

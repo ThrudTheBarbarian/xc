@@ -415,6 +415,15 @@ malformed, truncated or null input rather than raising.
   `Sha3.shake256` write their output into a caller's buffer; `Sha3.of`,
   `Sha3.of512` and `Sha3.hex` return the hash of a message as `Data` or a
   hex string.
+- **BLAKE3:** `Blake3.hash(data, n)` returns the 32-byte hash as `Data`, and
+  `Blake3.hash(data, n, outLen)` any length of output.
+  `Blake3.keyedHash(key, data, n)` is the keyed hash under a 32-byte key (a
+  MAC), and `Blake3.deriveKey(context, material, n, outLen)` derives a key
+  from key material for a context string; both return a secret `Data`. For a
+  stream, `new Blake3()` (or `initKeyed(key)`, `initDerive(context)` on it),
+  then `update(data, n)` as often as needed, then `finalize(outLen)`, which
+  leaves the hash able to take more input. Keys and key material are
+  compressed in constant time.
 - **ML-KEM-768** (FIPS 203): `MlKem768PrivateKey.generate()` or
   `withSecret(seed)`; `MlKem768.encapsulate(publicKey)` returns an
   `MlKem768Encapsulation` holding the 1088-byte ciphertext and the secret;
